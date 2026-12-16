@@ -8,6 +8,7 @@ A small Flask + SQLite management API for a controlled pilot.
 - Requires an administrator password hash before startup.
 - Admin and device credentials are random bearer tokens; only SHA-256 token digests are stored.
 - Device credentials are shown once at enrollment.
+- Device check-ins are rate-limited per device (60 requests/minute by default; configurable with `INFINITYNET_DEVICE_CHECKINS_PER_MINUTE`).
 - Router inspection is read-only and uses a fixed OpenWrt ubus command.
 - Bandwidth policies are stored and previewed only. They are not applied to a router.
 
@@ -52,7 +53,7 @@ The adapter runs only `ubus call network.interface dump`. It does not write UCI 
 - `GET/POST /api/devices` — admin device inventory/enrollment.
 - `POST /api/devices/<id>/disable` — disable a device credential.
 - `POST /api/devices/<id>/rotate-token` — replace an active device credential; the previous token is revoked immediately and the new token is shown once.
-- `POST /api/device/checkin` — device bearer-token check-in; returns the assigned policy (if any) and optionally accepts cumulative integer `rx_bytes` and `tx_bytes` counters. Counter resets establish a fresh baseline and never create negative usage.
+- `POST /api/device/checkin` — device bearer-token check-in; limited per device to 60 requests/minute by default. Requires a JSON object and optionally accepts cumulative integer `rx_bytes` and `tx_bytes` counters; returns the assigned policy (if any). Counter resets establish a fresh baseline and never create negative usage.
 - `POST /api/devices/<id>/policy` — assign an enabled policy with `{"policy_id": 1}`, or remove assignment with `{"policy_id": null}`. Assignment is recorded only; it does not shape traffic.
 - `GET /api/usage` — admin usage summary and latest device-reported counter samples. These values are not router-verified and depend on the reporting device.
 - `GET/POST /api/policies` — admin bandwidth policy inventory/create.
