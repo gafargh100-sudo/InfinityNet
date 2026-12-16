@@ -15,6 +15,7 @@ class ApiTests(unittest.TestCase):
             DATABASE=os.path.join(self.tmp.name, "test.sqlite3"),
             ADMIN_USERNAME="test-admin",
             ADMIN_PASSWORD_HASH=generate_password_hash("test-password-strong"),
+            DEVICE_CHECKINS_PER_MINUTE=60,
         )
         init_db()
         self.client = app.test_client()
