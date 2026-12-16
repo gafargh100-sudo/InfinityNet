@@ -56,6 +56,28 @@ class ApiTests(unittest.TestCase):
                                     json={"name": "bad", "download_mbps": -1, "upload_mbps": 2})
         self.assertEqual(response.status_code, 400)
 
+    def test_logout_revokes_admin_token(self):
+        response = self.client.post("/api/logout", headers=self.admin_headers())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/api/devices", headers=self.admin_headers()).status_code, 401)
+
+    def test_login_rate_limit(self):
+        for _ in range(5):
+            response = self.client.post("/api/login", json={
+                "username": "test-admin", "password": "wrong-password"
+            })
+            self.assertEqual(response.status_code, 401)
+        limited = self.client.post("/api/login", json={
+            "username": "test-admin", "password": "wrong-password"
+        })
+        self.assertEqual(limited.status_code, 429)
+
+    def test_security_headers_are_present(self):
+        response = self.client.get("/api/health")
+        self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+
 
 if __name__ == "__main__":
     unittest.main()
