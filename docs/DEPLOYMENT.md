@@ -1,46 +1,48 @@
 # INFINITY NET backend deployment foundation
 
-This repository now includes a production WSGI entry point and a non-root Docker image. This is a deployment foundation, not a claim that a public service has already been deployed.
+This repository includes a production WSGI entry point, a non-root Docker image, persistent Docker Compose storage, device credential lifecycle controls, and server-derived heartbeat monitoring. This is a deployment foundation, not a claim that a public service has already been deployed.
 
 ## Required configuration
 
-Set these values in the hosting provider's secret/environment settings:
+Copy the example environment file on the deployment host:
+
+```sh
+cp .env.example .env
+```
+
+Set these values in `.env` or the hosting provider's protected secret/environment settings:
 
 - `INFINITYNET_ADMIN_PASSWORD_HASH`: Werkzeug password hash for a long, unique administrator password.
 - `INFINITYNET_ADMIN_USER`: administrator username (defaults to `admin`).
-- `INFINITYNET_DB`: database path on a persistent writable volume (container default: `/data/infinitynet.sqlite3`).
+- `INFINITYNET_DB`: persistent database path; Compose sets `/data/infinitynet.sqlite3`.
 - `INFINITYNET_HEARTBEAT_TIMEOUT_SECONDS`: online threshold in seconds (default 180; bounded 30–86400).
 
-Generate a password hash on a trusted machine:
+Generate a password hash on a trusted machine, then place the resulting hash in the server's `.env` file:
 
 ```sh
 python -c "from werkzeug.security import generate_password_hash; print(generate_password_hash('USE-A-LONG-UNIQUE-PASSWORD'))"
 ```
 
-Do not commit the password, password hash, device tokens, SSH keys, or `.env` files. Never put runtime credentials in GitHub Actions logs.
+Never commit the populated `.env`, administrator passwords or hashes, device tokens, or SSH keys. Never put runtime credentials in GitHub Actions logs.
 
-## Container deployment
-
-Build and test locally:
+## Recommended Docker Compose deployment
 
 ```sh
-docker build -f backend/Dockerfile -t infinitynet-backend .
-docker run --rm -p 8080:8080 \
-  -e INFINITYNET_ADMIN_USER=admin \
-  -e INFINITYNET_ADMIN_PASSWORD_HASH="$INFINITYNET_ADMIN_PASSWORD_HASH" \
-  -e INFINITYNET_DB=/data/infinitynet.sqlite3 \
-  -v infinitynet-data:/data \
-  infinitynet-backend
+cp .env.example .env
+# Edit .env and replace the password-hash placeholder before starting.
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 infinitynet-api
 ```
 
-The named volume is essential: without persistent storage, SQLite records and device credentials can be lost when a container is replaced. Back up the volume regularly and test restoration. Start with one application worker for SQLite; scale only after moving state to a shared production database and reviewing concurrency.
+Compose binds the API to `127.0.0.1:8080` on the host, uses a persistent named volume for SQLite, runs as a non-root user, drops Linux capabilities, and enables a read-only container filesystem. Put a trusted HTTPS reverse proxy in front of this loopback-only service. Do not expose Gunicorn directly to the public internet.
 
-Terminate public HTTPS at a trusted reverse proxy or hosting platform, restrict direct access to the container port, and forward requests only from that proxy. Do not expose Gunicorn directly to the public internet. Configure trusted proxy handling only when the exact proxy topology is known.
+The named volume is essential: without persistent storage, SQLite records and device credentials can be lost when a container is replaced. Back up the volume regularly and test restoration. The deployment starts with one Gunicorn worker for SQLite; scale only after moving state to a shared production database and reviewing concurrency.
 
 ## Device enrollment, revocation and heartbeat
 
 - `POST /api/devices` enrolls a node; the random device token is returned once.
-- `POST /api/devices/<device_id>/rotate-token` replaces its credential.
+- `POST /api/devices/<device_id>/rotate-token` replaces its credential and immediately invalidates the previous token.
 - `POST /api/devices/<device_id>/revoke` permanently revokes the current credential. Re-enrollment requires a new device ID; the old record remains for audit.
 - `GET /api/devices/heartbeat` returns admin-only heartbeat states.
 
@@ -53,6 +55,6 @@ Heartbeat is refreshed only after a successful authenticated `POST /api/device/c
 
 The source IP is observed by the backend from the incoming connection; it is not collected by the Android agent. Online means the node reached this API recently. It does not prove that the node has general internet service, that a gateway is healthy, or that traffic policies are enforced.
 
-## Deployment status
+## Verification and deployment status
 
-GitHub Actions verifies Python tests and builds the container image. It does not publish or deploy the service. A hosting target, persistent volume, domain/TLS configuration, and protected environment secrets must be configured before production traffic is enabled.
+GitHub Actions runs the Python, API, and lifecycle test suites and builds the production container image. It does not publish or deploy the service. A hosting target, persistent volume, domain/TLS configuration, and protected environment secrets must be configured before production traffic is enabled.
