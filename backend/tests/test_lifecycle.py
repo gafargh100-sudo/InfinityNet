@@ -8,11 +8,11 @@ from werkzeug.security import generate_password_hash
 from backend.app import app, init_db
 from backend.lifecycle import HEARTBEAT_TIMEOUT_SECONDS, heartbeat_state, register_lifecycle
 
+# Register before any test client sends the application's first request.
+register_lifecycle(app)
+
 
 class DeviceLifecycleTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        register_lifecycle(app)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
