@@ -550,27 +550,79 @@ def policy_preview():
     return jsonify(policies=preview, applied=False)
 
 
+def openwrt_adapter_contract() -> dict:
+    """Describe implemented adapter capabilities, not inferred router features."""
+    return {
+        "adapter": "openwrt-ssh-readonly",
+        "adapter_version": "1.0.0",
+        "vendor": "OpenWrt",
+        "model": "not-detected",
+        "firmware": "not-detected",
+        "access_mode": "read-only",
+        "capabilities": ["network.interface.status"],
+        "unsupported_capabilities": [
+            "device_identity_from_gateway", "per_client_usage",
+            "bandwidth_enforcement", "wifi_client_control",
+            "firewall_configuration", "configuration_write"
+        ],
+        "telemetry_provenance": "gateway-observed-interface-status",
+        "configuration_changes_enabled": False
+    }
+
+
 def openwrt_status() -> dict:
+    contract = openwrt_adapter_contract()
     host = os.environ.get("OPENWRT_HOST", "").strip()
     user = os.environ.get("OPENWRT_USER", "root").strip()
     key_path = os.environ.get("OPENWRT_SSH_KEY", "").strip()
     if not host or not key_path:
-        return {"configured": False, "mode": "read-only", "message": "Set OPENWRT_HOST and OPENWRT_SSH_KEY on the backend host."}
-    if not Path(key_path).is_file():
-        return {"configured": True, "reachable": False, "error": "SSH key file not found on backend host."}
-    # Fixed read-only ubus command; strict host-key checking; no shell input from API callers.
-    command = ["ssh", "-i", key_path, "-o", "BatchMode=yes",
+        return {**contract, "configured": False, "reachable": False,
+                "message": "Set OPENWRT_HOST and OPENWRT_SSH_KEY on the backend host."}
+    # Validate SSH destination fields before constructing argv; never accept API-supplied commands.
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host) or ".." in host:
+        return {**contract, "configured": True, "reachable": False,
+                "error": "OPENWRT_HOST must be a hostname or IPv4-style address without options."}
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", user):
+        return {**contract, "configured": True, "reachable": False,
+                "error": "OPENWRT_USER contains unsupported characters."}
+    key = Path(key_path).expanduser()
+    if not key.is_file():
+        return {**contract, "configured": True, "reachable": False,
+                "error": "SSH key file not found on backend host."}
+    command = ["ssh", "-i", str(key), "-o", "BatchMode=yes",
                "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=5",
+               "-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=1",
                f"{user}@{host}", "ubus call network.interface dump"]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=8, check=False)
+        result = subprocess.run(command, capture_output=True, text=True,
+                                timeout=8, check=False)
         if result.returncode != 0:
-            return {"configured": True, "reachable": False, "error": result.stderr.strip()[:500]}
+            # Do not return raw SSH stderr: it may disclose host or environment details.
+            return {**contract, "configured": True, "reachable": False,
+                    "error": "SSH command failed; verify routing, credentials and trusted host key."}
+        if len(result.stdout) > 65536:
+            return {**contract, "configured": True, "reachable": False,
+                    "error": "Router response exceeded the 64 KiB safety limit."}
         payload = json.loads(result.stdout)
-        return {"configured": True, "reachable": True, "mode": "read-only",
+        if not isinstance(payload, dict) or not isinstance(payload.get("interface", []), list):
+            return {**contract, "configured": True, "reachable": False,
+                    "error": "Router returned an unexpected interface-status format."}
+        return {**contract, "configured": True, "reachable": True,
                 "interfaces": payload.get("interface", [])}
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-        return {"configured": True, "reachable": False, "error": str(exc)[:300]}
+    except subprocess.TimeoutExpired:
+        return {**contract, "configured": True, "reachable": False,
+                "error": "Router status request timed out after 8 seconds."}
+    except (OSError, json.JSONDecodeError):
+        return {**contract, "configured": True, "reachable": False,
+                "error": "Unable to execute SSH or parse the router response."}
+
+
+@app.get("/api/router/capabilities")
+@admin_required
+def router_capabilities():
+    return jsonify(adapter=openwrt_adapter_contract(),
+                   status="adapter-contract-only; hardware not verified")
 
 
 @app.get("/api/router/status")
