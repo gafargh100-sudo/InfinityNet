@@ -20,7 +20,10 @@
 - [ ] Add user authentication and bandwidth controls
 
 ## Stage 4: Admin and customer services
-- [ ] Build a secure admin dashboard
+- [x] Build a secure admin dashboard prototype
+- [x] Add administrator and device authentication
+- [x] Add per-device bandwidth policy assignment (stored only; not enforced)
+- [x] Add device-reported usage counters and usage summary
 - [ ] Add customer/account records with minimal personal data
 - [ ] Add usage reporting and support workflows
 - [ ] Security review and operational testing
