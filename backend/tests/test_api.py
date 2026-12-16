@@ -44,6 +44,37 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(checkin.status_code, 200)
         self.assertEqual(checkin.get_json()["device_id"], "phone-001")
 
+    def test_agent_report_is_stored_and_admin_only(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "agent-phone", "label": "First Android"})
+        token = enrolled.get_json()["device_token"]
+        report = {
+            "agent_version": "0.1.0", "platform": "Linux", "os_release": "Android",
+            "python_version": "3.12.0",
+            "interfaces": [{"name": "wlan0", "up": True}],
+            "default_route": True,
+        }
+        checkin = self.client.post("/api/device/checkin",
+                                   headers={"Authorization": "Bearer " + token},
+                                   json={"agent": report})
+        self.assertEqual(checkin.status_code, 200)
+        self.assertTrue(checkin.get_json()["report_received"])
+        self.assertEqual(self.client.get("/api/devices/agent-phone/report").status_code, 401)
+        visible = self.client.get("/api/devices/agent-phone/report",
+                                  headers=self.admin_headers())
+        self.assertEqual(visible.status_code, 200)
+        self.assertEqual(visible.get_json()["report"], report)
+        self.assertIn("not independently verified", visible.get_json()["provenance"])
+
+    def test_agent_report_rejects_unknown_fields(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "bad-agent", "label": "Bad report"})
+        token = enrolled.get_json()["device_token"]
+        response = self.client.post("/api/device/checkin",
+                                    headers={"Authorization": "Bearer " + token},
+                                    json={"agent": {"unexpected": "data"}})
+        self.assertEqual(response.status_code, 400)
+
     def test_device_checkin_rate_limit(self):
         app.config["DEVICE_CHECKINS_PER_MINUTE"] = 2
         enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
