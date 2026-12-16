@@ -250,5 +250,57 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+
+    def test_router_capabilities_are_read_only_and_fail_closed(self):
+        response = self.client.get("/api/router/capabilities", headers=self.admin_headers())
+        self.assertEqual(response.status_code, 200)
+        adapter = response.get_json()["adapter"]
+        self.assertEqual(adapter["access_mode"], "read-only")
+        self.assertFalse(adapter["configuration_changes_enabled"])
+        self.assertIn("network.interface.status", adapter["capabilities"])
+        self.assertIn("bandwidth_enforcement", adapter["unsupported_capabilities"])
+        self.assertEqual(response.get_json()["status"],
+                         "adapter-contract-only; hardware not verified")
+
+    def test_router_status_without_configuration_does_not_connect(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"OPENWRT_HOST": "", "OPENWRT_SSH_KEY": ""}):
+            response = self.client.get("/api/router/status", headers=self.admin_headers())
+        router = response.get_json()["router"]
+        self.assertFalse(router["configured"])
+        self.assertFalse(router["reachable"])
+        self.assertEqual(router["access_mode"], "read-only")
+
+    def test_router_rejects_unsafe_host_before_ssh(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {
+            "OPENWRT_HOST": "-oProxyCommand=bad", "OPENWRT_SSH_KEY": "/tmp/not-used"
+        }), patch("backend.app.subprocess.run") as run:
+            response = self.client.get("/api/router/status", headers=self.admin_headers())
+        self.assertFalse(response.get_json()["router"]["reachable"])
+        run.assert_not_called()
+
+    def test_router_status_uses_fixed_read_only_command_and_bounds_output(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        key_path = os.path.join(self.tmp.name, "router_key")
+        with open(key_path, "w", encoding="utf-8") as key_file:
+            key_file.write("test-only-placeholder")
+        payload = '{"interface":[{"interface":"wan","up":true}]}'
+        with patch.dict(os.environ, {
+            "OPENWRT_HOST": "router.example", "OPENWRT_USER": "netops",
+            "OPENWRT_SSH_KEY": key_path
+        }), patch("backend.app.subprocess.run",
+                 return_value=SimpleNamespace(returncode=0, stdout=payload, stderr="")) as run:
+            response = self.client.get("/api/router/status", headers=self.admin_headers())
+        self.assertTrue(response.get_json()["router"]["reachable"])
+        self.assertEqual(response.get_json()["router"]["interfaces"][0]["interface"], "wan")
+        args, kwargs = run.call_args
+        command = args[0]
+        self.assertEqual(command[-1], "ubus call network.interface dump")
+        self.assertIn("StrictHostKeyChecking=yes", command)
+        self.assertEqual(kwargs["timeout"], 8)
+        self.assertNotIn("uci", " ".join(command))
+
 if __name__ == "__main__":
     unittest.main()
