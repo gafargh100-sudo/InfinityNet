@@ -70,6 +70,11 @@ def init_db() -> None:
             policy_id INTEGER, rx_bytes INTEGER NOT NULL DEFAULT 0,
             tx_bytes INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS customers (
+            customer_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+            contact TEXT, service_status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS device_checkin_limits (
             device_id TEXT PRIMARY KEY, window_started_at TEXT NOT NULL,
             request_count INTEGER NOT NULL DEFAULT 0
@@ -100,6 +105,9 @@ def init_db() -> None:
             conn.execute("ALTER TABLE devices ADD COLUMN rx_bytes INTEGER NOT NULL DEFAULT 0")
         if "tx_bytes" not in columns:
             conn.execute("ALTER TABLE devices ADD COLUMN tx_bytes INTEGER NOT NULL DEFAULT 0")
+        if "customer_id" not in columns:
+            conn.execute("ALTER TABLE devices ADD COLUMN customer_id TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_devices_customer ON devices(customer_id)")
 
 
 def audit(event: str, subject: str | None = None) -> None:
@@ -148,11 +156,16 @@ def device_required(fn):
         cutoff = (now - timedelta(minutes=1)).isoformat()
         with db() as conn:
             row = conn.execute(
-                "SELECT device_id, status FROM devices WHERE token_hash=?",
+                """SELECT d.device_id,d.status,c.service_status
+                   FROM devices d LEFT JOIN customers c ON c.customer_id=d.customer_id
+                   WHERE d.token_hash=?""",
                 (token_digest(token),)
             ).fetchone()
             if not row or row["status"] != "active":
                 return jsonify(error="unknown or disabled device"), 401
+            if row["service_status"] == "suspended":
+                return jsonify(error="customer service is suspended; contact the network operator",
+                               enforcement="backend-check-in-only; Wi-Fi access is not changed"), 403
             device_id = row["device_id"]
             conn.execute("""
                 INSERT INTO device_checkin_limits(device_id,window_started_at,request_count)
@@ -243,14 +256,113 @@ def logout():
     return jsonify(status="signed-out")
 
 
+@app.get("/api/customers")
+@admin_required
+def list_customers():
+    with db() as conn:
+        rows = conn.execute("""
+            SELECT c.customer_id,c.display_name,c.contact,c.service_status,
+                   c.created_at,c.updated_at,COUNT(d.device_id) AS device_count
+            FROM customers c LEFT JOIN devices d ON d.customer_id=c.customer_id
+            GROUP BY c.customer_id ORDER BY c.created_at DESC
+        """).fetchall()
+    return jsonify(customers=[dict(row) for row in rows],
+                   mode="account-management-only; no router access enforcement")
+
+
+@app.post("/api/customers")
+@admin_required
+def create_customer():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="request body must be a JSON object"), 400
+    name = str(body.get("display_name", "")).strip()
+    contact = str(body.get("contact", "")).strip() or None
+    if not name or len(name) > 100:
+        return jsonify(error="display_name must be 1-100 characters"), 400
+    if contact is not None and len(contact) > 120:
+        return jsonify(error="contact must be 120 characters or fewer"), 400
+    customer_id = "cust_" + secrets.token_hex(6)
+    now = utcnow().isoformat()
+    with db() as conn:
+        conn.execute("""INSERT INTO customers
+            (customer_id,display_name,contact,service_status,created_at,updated_at)
+            VALUES(?,?,?,'active',?,?)""", (customer_id,name,contact,now,now))
+    audit("customer_created", customer_id)
+    return jsonify(customer_id=customer_id,display_name=name,contact=contact,
+                   service_status="active",
+                   note="Account record created; no network access has been provisioned."), 201
+
+
+@app.patch("/api/customers/<customer_id>")
+@admin_required
+def update_customer(customer_id: str):
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not body:
+        return jsonify(error="request body must be a non-empty JSON object"), 400
+    allowed = {"display_name", "contact", "service_status"}
+    if set(body) - allowed:
+        return jsonify(error="only display_name, contact and service_status may be updated"), 400
+    with db() as conn:
+        customer = conn.execute("SELECT * FROM customers WHERE customer_id=?",
+                                (customer_id,)).fetchone()
+        if not customer:
+            return jsonify(error="customer not found"), 404
+        name = str(body.get("display_name", customer["display_name"])).strip()
+        contact_value = body.get("contact", customer["contact"])
+        contact = str(contact_value).strip() if contact_value is not None else None
+        status = body.get("service_status", customer["service_status"])
+        if not name or len(name) > 100:
+            return jsonify(error="display_name must be 1-100 characters"), 400
+        if contact is not None and len(contact) > 120:
+            return jsonify(error="contact must be 120 characters or fewer"), 400
+        if status not in ("active", "suspended"):
+            return jsonify(error="service_status must be active or suspended"), 400
+        now = utcnow().isoformat()
+        conn.execute("""UPDATE customers SET display_name=?,contact=?,
+            service_status=?,updated_at=? WHERE customer_id=?""",
+            (name,contact,status,now,customer_id))
+    audit("customer_service_" + status if status != customer["service_status"]
+          else "customer_updated", customer_id)
+    return jsonify(customer_id=customer_id,display_name=name,contact=contact,
+                   service_status=status,
+                   enforcement="backend-check-in-only; Wi-Fi access is not changed")
+
+
+@app.post("/api/devices/<device_id>/customer")
+@admin_required
+def assign_device_customer(device_id: str):
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "customer_id" not in body:
+        return jsonify(error="customer_id is required; use null to unassign"), 400
+    customer_id = body["customer_id"]
+    if customer_id is not None and not isinstance(customer_id, str):
+        return jsonify(error="customer_id must be a string or null"), 400
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM devices WHERE device_id=?", (device_id,)).fetchone():
+            return jsonify(error="device not found"), 404
+        if customer_id is not None and not conn.execute(
+            "SELECT 1 FROM customers WHERE customer_id=?", (customer_id,)
+        ).fetchone():
+            return jsonify(error="customer not found"), 404
+        conn.execute("UPDATE devices SET customer_id=? WHERE device_id=?",
+                     (customer_id,device_id))
+    audit("device_customer_assigned" if customer_id else "device_customer_unassigned",
+          device_id)
+    return jsonify(device_id=device_id,customer_id=customer_id,
+                   note="Ownership record only; this does not configure Wi-Fi or a gateway.")
+
+
 @app.get("/api/devices")
 @admin_required
 def list_devices():
     with db() as conn:
         rows = conn.execute(
             """SELECT d.device_id,d.label,d.status,d.last_seen,d.last_ip,d.created_at,
-                      d.policy_id,p.name AS policy_name,d.rx_bytes,d.tx_bytes
+                      d.policy_id,p.name AS policy_name,d.rx_bytes,d.tx_bytes,
+                      d.customer_id,c.display_name AS customer_name,c.service_status AS customer_service_status
                FROM devices d LEFT JOIN policies p ON p.policy_id=d.policy_id
+               LEFT JOIN customers c ON c.customer_id=d.customer_id
                ORDER BY d.created_at DESC"""
         ).fetchall()
     return jsonify(devices=[dict(row) for row in rows])
