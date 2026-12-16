@@ -1,0 +1,64 @@
+# INFINITY NET backend
+
+A small Flask + SQLite management API for a controlled pilot.
+
+## Security defaults
+
+- Binds to `127.0.0.1:8080` by default.
+- Requires an administrator password hash before startup.
+- Admin and device credentials are random bearer tokens; only SHA-256 token digests are stored.
+- Device credentials are shown once at enrollment.
+- Router inspection is read-only and uses a fixed OpenWrt ubus command.
+- Bandwidth policies are stored and previewed only. They are not applied to a router.
+
+Do not expose this development server directly to the public internet. Put it behind a properly configured HTTPS reverse proxy and firewall before remote administration.
+
+## Configure
+
+Use a secret manager or protected environment variables. Never commit secrets.
+
+Generate an administrator password hash on a trusted machine with Python and Werkzeug:
+
+```sh
+python -c "from werkzeug.security import generate_password_hash; print(generate_password_hash('REPLACE_WITH_A_LONG_UNIQUE_PASSWORD'))"
+```
+
+Set the printed hash as `INFINITYNET_ADMIN_PASSWORD_HASH`, and optionally set:
+
+- `INFINITYNET_ADMIN_USER` (default: `admin`)
+- `INFINITYNET_DB` (default: `data/infinitynet.sqlite3`)
+- `INFINITYNET_BIND` (default: `127.0.0.1`)
+- `INFINITYNET_PORT` (default: `8080`)
+
+Install and run:
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+pip install -r backend/requirements.txt
+python backend/app.py
+```
+
+## OpenWrt read-only status
+
+On the backend host, configure `OPENWRT_HOST`, `OPENWRT_USER`, and `OPENWRT_SSH_KEY`. Install the router's SSH host key in the backend user's known_hosts file first. Use a dedicated restricted SSH account/key where your OpenWrt setup supports it.
+
+The adapter runs only `ubus call network.interface dump`. It does not write UCI settings, restart services, change firewall rules or shape traffic.
+
+## API
+
+- `GET /api/health` — public health check.
+- `POST /api/login` — JSON username/password; returns admin bearer token.
+- `GET/POST /api/devices` — admin device inventory/enrollment.
+- `POST /api/devices/<id>/disable` — disable a device credential.
+- `POST /api/device/checkin` — device bearer-token check-in.
+- `GET/POST /api/policies` — admin bandwidth policy inventory/create.
+- `GET /api/policies/preview` — preview only; no router changes.
+- `GET /api/router/status` — read-only OpenWrt interface status.
+- `GET /api/audit` — recent administrative events.
+
+Example device check-in:
+
+```sh
+curl -H "Authorization: Bearer DEVICE_TOKEN" -X POST http://127.0.0.1:8080/api/device/checkin
+```
