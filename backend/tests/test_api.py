@@ -180,5 +180,75 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.headers.get("Cache-Control"), "no-store")
 
 
+    def test_customer_create_list_and_device_assignment(self):
+        created = self.client.post("/api/customers", headers=self.admin_headers(),
+                                   json={"display_name": "Pilot household", "contact": "optional-ref"})
+        self.assertEqual(created.status_code, 201)
+        customer_id = created.get_json()["customer_id"]
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "customer-phone", "label": "Customer phone"})
+        assigned = self.client.post("/api/devices/customer-phone/customer",
+                                    headers=self.admin_headers(), json={"customer_id": customer_id})
+        self.assertEqual(assigned.status_code, 200)
+        listing = self.client.get("/api/customers", headers=self.admin_headers()).get_json()
+        self.assertEqual(listing["customers"][0]["device_count"], 1)
+        device = self.client.get("/api/devices", headers=self.admin_headers()).get_json()["devices"][0]
+        self.assertEqual(device["customer_id"], customer_id)
+        self.assertEqual(device["customer_name"], "Pilot household")
+        self.assertEqual(device["customer_service_status"], "active")
+
+    def test_suspended_customer_blocks_backend_checkin_only(self):
+        customer = self.client.post("/api/customers", headers=self.admin_headers(),
+                                    json={"display_name": "Suspension test"}).get_json()
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "suspended-phone", "label": "Suspended phone"})
+        token = enrolled.get_json()["device_token"]
+        self.client.post("/api/devices/suspended-phone/customer",
+                         headers=self.admin_headers(), json={"customer_id": customer["customer_id"]})
+        suspended = self.client.patch("/api/customers/" + customer["customer_id"],
+                                      headers=self.admin_headers(),
+                                      json={"service_status": "suspended"})
+        self.assertEqual(suspended.status_code, 200)
+        denied = self.client.post("/api/device/checkin",
+                                  headers={"Authorization": "Bearer " + token})
+        self.assertEqual(denied.status_code, 403)
+        self.assertIn("backend-check-in-only", denied.get_json()["enforcement"])
+        self.assertIn("Wi-Fi access is not changed", denied.get_json()["enforcement"])
+
+    def test_unassigned_device_still_checks_in_when_customer_suspended(self):
+        customer = self.client.post("/api/customers", headers=self.admin_headers(),
+                                    json={"display_name": "Other customer"}).get_json()
+        self.client.patch("/api/customers/" + customer["customer_id"],
+                          headers=self.admin_headers(), json={"service_status": "suspended"})
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "unassigned-phone", "label": "Unassigned"})
+        response = self.client.post("/api/device/checkin",
+                                    headers={"Authorization": "Bearer " + enrolled.get_json()["device_token"]})
+        self.assertEqual(response.status_code, 200)
+
+    def test_customer_status_validation_and_reactivation(self):
+        customer = self.client.post("/api/customers", headers=self.admin_headers(),
+                                    json={"display_name": "Lifecycle"}).get_json()
+        invalid = self.client.patch("/api/customers/" + customer["customer_id"],
+                                    headers=self.admin_headers(),
+                                    json={"service_status": "disconnected"})
+        self.assertEqual(invalid.status_code, 400)
+        active = self.client.patch("/api/customers/" + customer["customer_id"],
+                                   headers=self.admin_headers(),
+                                   json={"service_status": "active"})
+        self.assertEqual(active.status_code, 200)
+        missing = self.client.post("/api/devices/missing-device/customer",
+                                   headers=self.admin_headers(), json={"customer_id": None})
+        self.assertEqual(missing.status_code, 404)
+
+    def test_customer_update_rejects_unknown_fields(self):
+        customer = self.client.post("/api/customers", headers=self.admin_headers(),
+                                    json={"display_name": "Validation"}).get_json()
+        response = self.client.patch("/api/customers/" + customer["customer_id"],
+                                     headers=self.admin_headers(),
+                                     json={"router_command": "disconnect"})
+        self.assertEqual(response.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
