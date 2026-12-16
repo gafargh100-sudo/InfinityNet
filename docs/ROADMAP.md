@@ -52,6 +52,8 @@ Never mark a capability complete because a dashboard displays a setting. Complet
 - [x] Add customer/account records with minimal personal data (management-only)
 - [x] Link devices to customer records
 - [x] Add service active/suspended state with backend check-in gate only
+- [x] Define a versioned, read-only OpenWrt adapter capability contract (lab prototype; hardware unverified)
+- [ ] Verify adapter against an identified physical router and firmware
 - [ ] Add usage reporting and support workflows
 - [ ] Security review and operational testing
 
