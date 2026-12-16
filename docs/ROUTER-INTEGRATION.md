@@ -1,5 +1,13 @@
 # Router integration: OpenWrt
 
+## Adapter contract (implemented; lab-stage only)
+
+The backend exposes an authenticated `GET /api/router/capabilities` contract for the OpenWrt SSH adapter. It identifies the adapter as `openwrt-ssh-readonly` version `1.0.0`, declares only `network.interface.status` as supported, and explicitly lists unsupported gateway capabilities. Model and firmware remain `not-detected` until a real device supplies verified identity data.
+
+The status adapter validates its SSH destination fields, requires strict host-key checking, uses a fixed command, applies an eight-second timeout and a 64 KiB response limit, and does not return raw SSH error output. Unsupported capabilities remain unavailable; no API request can supply a shell command.
+
+This is an adapter contract and mocked test coverage, not proof of a connection to physical OpenWrt hardware.
+
 ## Current implementation
 
 The backend has an optional read-only adapter that connects over SSH and runs this fixed command:
@@ -20,7 +28,7 @@ Never commit SSH private keys, router passwords, known_hosts contents or live ne
 
 ## What is not implemented
 
-The backend does not yet modify OpenWrt UCI settings, add firewall rules, create Wi-Fi networks, configure DHCP, or apply traffic shaping. Do not treat the policy preview as an active limit.
+The backend does not modify OpenWrt UCI settings, add firewall rules, create Wi-Fi networks, configure DHCP, identify individual clients, account for per-client usage, or apply traffic shaping. Do not treat the policy preview as an active limit.
 
 ## Bandwidth-control direction
 
@@ -37,4 +45,4 @@ Before implementing writes:
 
 ## Future integration milestone
 
-Implement a narrowly scoped configuration adapter for a known router model/version, with a dry-run diff and explicit apply/rollback. Keep read-only status as the default.
+After a real lab router is available, verify model/firmware identity and expand read-only telemetry with hardware-backed tests. Only then design a narrowly scoped configuration adapter with a dry-run diff, explicit approval, backup, apply, health verification and rollback. Keep read-only status as the default.
