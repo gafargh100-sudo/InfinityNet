@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>INFINITY NET | Network Admin</title>
+<style>
+:root{color-scheme:dark;--bg:#08111f;--panel:#111f32;--line:#263a55;--ink:#eaf2ff;--muted:#9fb1ca;--blue:#4c9cff;--good:#54d6a0;--bad:#ff8c8c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:22px max(20px,calc((100% - 1100px)/2));border-bottom:1px solid var(--line);background:#0c192a}
+header strong{font-size:20px;letter-spacing:.08em}header span{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+main{max-width:1100px;margin:28px auto;padding:0 18px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:18px}
+h2{font-size:17px;margin:0 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+input,button{font:inherit;border-radius:8px;padding:11px 12px;border:1px solid var(--line);background:#0a1728;color:var(--ink);width:100%;margin:5px 0}
+button{background:#1768bd;border:0;font-weight:650;cursor:pointer}button.secondary{background:#243852}button:disabled{opacity:.5}
+small,.muted{color:var(--muted)}.status{padding:10px;border-radius:8px;background:#0a1728;color:var(--muted);margin:10px 0;overflow-wrap:anywhere}
+.good{color:var(--good)}.bad{color:var(--bad)}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.hidden{display:none}.tag{font-size:11px;color:#b8d7ff;border:1px solid #31557c;border-radius:20px;padding:3px 8px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{width:auto;min-width:120px}
+footer{color:var(--muted);text-align:center;padding:24px;font-size:12px}
+@media(max-width:600px){main{margin:16px auto}.panel{padding:15px}td,th{font-size:12px}}
+</style>
+</head>
+<body>
+<header><strong>♾ INFINITY NET</strong><span>Network operations console · controlled pilot</span></header>
+<main>
+<section id="login" class="panel">
+<h2>Administrator sign in</h2>
+<p class="muted">Use the administrator account configured on the backend.</p>
+<form id="loginForm"><input id="username" autocomplete="username" placeholder="Username" required><input id="password" type="password" autocomplete="current-password" placeholder="Password" required><button>Sign in</button></form>
+<div id="loginMessage" class="status" role="status">Backend connection required.</div>
+</section>
+<section id="app" class="hidden">
+<div class="grid">
+<div class="panel"><h2>Service status</h2><div id="health" class="status">Checking…</div></div>
+<div class="panel"><h2>Router status</h2><div id="router" class="status">Not checked</div><button class="secondary" id="routerBtn">Inspect OpenWrt router</button></div>
+</div>
+<div class="panel">
+<h2>Register a device</h2>
+<form id="deviceForm" class="grid"><input id="deviceId" placeholder="Device ID (e.g. phone-001)" required><input id="deviceLabel" placeholder="Friendly name" required><button>Enroll device</button></form>
+<div id="deviceSecret" class="status hidden"></div>
+</div>
+<div class="panel"><h2>Registered devices</h2><div id="devices" class="status">Loading…</div></div>
+<div class="panel">
+<h2>Bandwidth policy</h2>
+<p class="muted">These limits are stored as policy drafts. They are not active traffic shaping rules yet.</p>
+<form id="policyForm" class="grid"><input id="policyName" placeholder="Policy name (e.g. standard)" required><input id="download" type="number" min=".1" max="10000" step=".1" placeholder="Download Mbps" required><input id="upload" type="number" min=".1" max="10000" step=".1" placeholder="Upload Mbps" required><button>Save policy draft</button></form>
+<div id="policies" class="status">Loading…</div>
+</div>
+<div class="panel"><h2>Recent audit events</h2><div id="audit" class="status">Loading…</div></div>
+<div class="actions"><button class="secondary" id="refresh">Refresh dashboard</button><button class="secondary" id="logout">Sign out</button></div>
+</section>
+</main>
+<footer>INFINITY NET · Safe prototype · Router writes and live bandwidth enforcement are disabled</footer>
+<script>
+let token = "";
+const $ = id => document.getElementById(id);
+const show = (id, value) => { $(id).textContent = value; };
+async function api(path, options={}) {
+  const headers = Object.assign({"Content-Type":"application/json"}, options.headers||{});
+  if(token) headers.Authorization = "Bearer " + token;
+  const response = await fetch(path, {...options, headers});
+  const data = await response.json().catch(()=>({error:"Invalid server response"}));
+  if(!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+  return data;
+}
+function escapeText(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function refresh(){
+  const health = await api("/api/health"); show("health", health.service+" · "+health.status+" · "+health.mode);
+  const [devices, policies, audit] = await Promise.all([api("/api/devices"),api("/api/policies"),api("/api/audit")]);
+  $("devices").innerHTML = devices.devices.length ? "<table><tr><th>Device</th><th>Status</th><th>Last seen</th><th>Action</th></tr>"+devices.devices.map(d=>"<tr><td>"+escapeText(d.label)+"<br><small>"+escapeText(d.device_id)+"</small></td><td>"+escapeText(d.status)+"</td><td>"+escapeText(d.last_seen||"Never")+"</td><td>"+(d.status==="active"?"<button class='secondary' data-disable='"+escapeText(d.device_id)+"'>Disable</button>":"—")+"</td></tr>").join("")+"</table>" : "No devices enrolled yet.";
+  $("policies").innerHTML = policies.policies.length ? "<table><tr><th>Policy</th><th>Down</th><th>Up</th><th>State</th></tr>"+policies.policies.map(p=>"<tr><td>"+escapeText(p.name)+"</td><td>"+p.download_mbps+" Mbps</td><td>"+p.upload_mbps+" Mbps</td><td>Draft</td></tr>").join("")+"</table>" : "No policies created yet.";
+  $("audit").innerHTML = audit.events.length ? audit.events.map(e=>"<div>"+escapeText(e.created_at)+" · "+escapeText(e.event)+" · "+escapeText(e.subject||"")+"</div>").join("") : "No events yet.";
+}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();try{const r=await api("/api/login",{method:"POST",body:JSON.stringify({username:$("username").value,password:$("password").value})});token=r.token;$("login").classList.add("hidden");$("app").classList.remove("hidden");await refresh();}catch(err){show("loginMessage",err.message);}});
+$("deviceForm").addEventListener("submit",async e=>{e.preventDefault();try{const r=await api("/api/devices",{method:"POST",body:JSON.stringify({device_id:$("deviceId").value,label:$("deviceLabel").value})});$("deviceSecret").classList.remove("hidden");show("deviceSecret","COPY THIS DEVICE TOKEN NOW — it is shown once:\n"+r.device_token);$("deviceForm").reset();await refresh();}catch(err){alert(err.message);}});
+$("policyForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("/api/policies",{method:"POST",body:JSON.stringify({name:$("policyName").value,download_mbps:$("download").value,upload_mbps:$("upload").value})});$("policyForm").reset();await refresh();}catch(err){alert(err.message);}});
+$("devices").addEventListener("click",async e=>{const id=e.target.dataset.disable;if(id&&confirm("Disable device "+id+"?")){try{await api("/api/devices/"+encodeURIComponent(id)+"/disable",{method:"POST"});await refresh();}catch(err){alert(err.message);}}});
+$("routerBtn").addEventListener("click",async()=>{show("router","Inspecting router…");try{const r=await api("/api/router/status");show("router",JSON.stringify(r.router,null,2));}catch(err){show("router",err.message);}});
+$("refresh").addEventListener("click",()=>refresh().catch(e=>alert(e.message)));
+$("logout").addEventListener("click",()=>{token="";$("app").classList.add("hidden");$("login").classList.remove("hidden");show("loginMessage","Signed out.");});
+api("/api/health").then(r=>show("loginMessage","Backend online · "+r.status)).catch(()=>show("loginMessage","Backend not reachable. Start the API service first."));
+</script>
+</body>
+</html>
