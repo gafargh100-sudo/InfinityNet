@@ -9,6 +9,12 @@ INFINITY NET is for networks and internet connections the operator owns or is ex
 - Intercepting private traffic or credentials
 - Reselling connectivity without the required permissions or agreements
 
+## Control-plane versus network enforcement
+
+Customer records, service status, device ownership, and backend check-in decisions are management-plane controls. A suspended customer is prevented from using the INFINITY NET device check-in API when a linked device authenticates, but this does not remove Wi-Fi association, block packets, change router firewall rules, or terminate an internet session. Do not advertise account suspension as network disconnection until a supported gateway integration has been implemented and verified on authorized hardware.
+
+Bandwidth policy assignments and device-reported usage are also not router-enforced or router-verified unless explicitly proven by a tested gateway adapter.
+
 ## Security baseline
 - Use WPA2-AES or WPA3 where supported; disable obsolete encryption.
 - Change default router administrator credentials.
