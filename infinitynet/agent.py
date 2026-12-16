@@ -1,0 +1,165 @@
+"""INFINITY NET first-node agent: minimal, read-only Android/Linux telemetry."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+AGENT_VERSION = "0.1.0"
+MAX_RESPONSE_BYTES = 16384
+
+
+def config_dir() -> Path:
+    override = os.environ.get("INFINITYNET_AGENT_HOME")
+    return Path(override).expanduser() if override else Path.home() / ".config" / "infinitynet"
+
+
+def load_or_create_node_id() -> str:
+    directory = config_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.chmod(0o700)
+    except OSError:
+        pass
+    path = directory / "node.json"
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            node_id = data.get("device_id", "")
+            if isinstance(node_id, str) and re.fullmatch(r"android-[a-f0-9]{32}", node_id):
+                return node_id
+        except (OSError, ValueError, AttributeError):
+            pass
+        raise RuntimeError(f"Invalid agent identity file: {path}; move it aside and run init again.")
+    node_id = "android-" + uuid.uuid4().hex
+    temp = path.with_suffix(".tmp")
+    fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump({"device_id": node_id}, stream)
+        stream.write("\n")
+    os.replace(temp, path)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return node_id
+
+
+def interface_snapshot() -> list[dict]:
+    result = []
+    root = Path("/sys/class/net")
+    try:
+        names = sorted(p.name for p in root.iterdir() if p.is_dir())
+    except OSError:
+        names = []
+    for name in names[:32]:
+        state_path = root / name / "operstate"
+        try:
+            state = state_path.read_text(encoding="ascii").strip().lower()
+        except OSError:
+            state = "unknown"
+        result.append({"name": name[:15], "up": state in ("up", "unknown")})
+    return result
+
+
+def has_default_route() -> bool:
+    path = Path("/proc/net/route")
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        return False
+    for line in lines:
+        fields = line.split()
+        if len(fields) > 3 and fields[1] == "00000000":
+            try:
+                if int(fields[3], 16) & 1:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def collect_snapshot() -> dict:
+    return {
+        "agent_version": AGENT_VERSION,
+        "platform": platform.system()[:64],
+        "os_release": platform.release()[:64],
+        "python_version": platform.python_version()[:32],
+        "interfaces": interface_snapshot(),
+        "default_route": has_default_route(),
+    }
+
+
+def checkin(server: str, token: str, device_id: str, snapshot: dict) -> dict:
+    parsed = urllib.parse.urlsplit(server)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        raise ValueError("Server must be an absolute HTTPS URL.")
+    if parsed.scheme != "https" and parsed.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise ValueError("HTTP is allowed only for localhost; use HTTPS for remote servers.")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Server URL must not contain credentials, query parameters or fragments.")
+    base = server.rstrip("/")
+    if not base.endswith("/api"):
+        base += "/api"
+    url = base + "/device/checkin"
+    payload = json.dumps({"agent": snapshot}, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=payload, method="POST",
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                 "Accept": "application/json", "User-Agent": "INFINITY-NET-Agent/" + AGENT_VERSION},
+    )
+    context = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(request, timeout=8, context=context) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise RuntimeError("Server response exceeded safety limit.")
+            return json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2048).decode("utf-8", "replace")
+        raise RuntimeError(f"Check-in rejected (HTTP {exc.code}): {detail}") from None
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Cannot reach INFINITY NET server: {exc.reason}") from None
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="infinitynet agent", description="Read-only first-node agent")
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("init", help="create this phone's local node identity")
+    sub.add_parser("status", help="show safe local device telemetry")
+    send = sub.add_parser("checkin", help="send telemetry to an enrolled INFINITY NET server")
+    send.add_argument("--server", required=True, help="server base URL; HTTPS required remotely")
+    args = parser.parse_args(argv)
+    try:
+        node_id = load_or_create_node_id()
+        if args.action == "init":
+            print("Node identity created/loaded:", node_id)
+            print("Register this exact device ID in the INFINITY NET admin API.")
+            print("No device credential is stored by this agent.")
+            return 0
+        snapshot = collect_snapshot()
+        if args.action == "status":
+            print(json.dumps({"device_id": node_id, **snapshot}, indent=2))
+            return 0
+        token = os.environ.get("INFINITYNET_DEVICE_TOKEN", "")
+        if not token:
+            raise RuntimeError("Set INFINITYNET_DEVICE_TOKEN in this Termux session; never paste it into chat or commit it.")
+        result = checkin(args.server, token, node_id, snapshot)
+        print(json.dumps(result, indent=2))
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print("INFINITY NET agent:", exc, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
