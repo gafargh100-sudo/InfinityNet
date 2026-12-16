@@ -43,6 +43,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(checkin.status_code, 200)
         self.assertEqual(checkin.get_json()["device_id"], "phone-001")
 
+    def test_device_checkin_rate_limit(self):
+        app.config["DEVICE_CHECKINS_PER_MINUTE"] = 2
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "rate-phone", "label": "Rate phone"})
+        headers = {"Authorization": "Bearer " + enrolled.get_json()["device_token"]}
+        self.assertEqual(self.client.post("/api/device/checkin", headers=headers).status_code, 200)
+        self.assertEqual(self.client.post("/api/device/checkin", headers=headers).status_code, 200)
+        limited = self.client.post("/api/device/checkin", headers=headers)
+        self.assertEqual(limited.status_code, 429)
+        self.assertIn("rate limit", limited.get_json()["error"])
+
+    def test_device_checkin_requires_json_object(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "shape-phone", "label": "Shape phone"})
+        headers = {"Authorization": "Bearer " + enrolled.get_json()["device_token"]}
+        response = self.client.post("/api/device/checkin", headers=headers, json=["not", "an", "object"])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("JSON object", response.get_json()["error"])
+
     def test_device_token_rotation_revokes_previous_token(self):
         enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
                                     json={"device_id": "rotate-phone", "label": "Rotate phone"})
