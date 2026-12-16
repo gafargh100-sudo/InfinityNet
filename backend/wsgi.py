@@ -13,5 +13,5 @@ if not os.environ.get("INFINITYNET_DB"):
 
 from backend.lifecycle import register_lifecycle
 
-register_lifecycle(app)
 init_db()
+register_lifecycle(app)
