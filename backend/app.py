@@ -27,6 +27,7 @@ app.config["ADMIN_USERNAME"] = os.environ.get("INFINITYNET_ADMIN_USER", "admin")
 app.config["ADMIN_PASSWORD_HASH"] = os.environ.get("INFINITYNET_ADMIN_PASSWORD_HASH", "")
 app.config["TOKEN_TTL_HOURS"] = max(1, min(24, int(os.environ.get("INFINITYNET_TOKEN_TTL_HOURS", "12"))))
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+app.config["DEVICE_CHECKINS_PER_MINUTE"] = max(1, int(os.environ.get("INFINITYNET_DEVICE_CHECKINS_PER_MINUTE", "60")))
 
 
 def utcnow() -> datetime:
@@ -68,6 +69,10 @@ def init_db() -> None:
             last_seen TEXT, last_ip TEXT, created_at TEXT NOT NULL,
             policy_id INTEGER, rx_bytes INTEGER NOT NULL DEFAULT 0,
             tx_bytes INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS device_checkin_limits (
+            device_id TEXT PRIMARY KEY, window_started_at TEXT NOT NULL,
+            request_count INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS policies (
             policy_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,6 +143,9 @@ def device_required(fn):
         token = bearer_token()
         if not token:
             return jsonify(error="device token required"), 401
+        now = utcnow()
+        now_text = now.isoformat()
+        cutoff = (now - timedelta(minutes=1)).isoformat()
         with db() as conn:
             row = conn.execute(
                 "SELECT device_id, status FROM devices WHERE token_hash=?",
@@ -145,9 +153,27 @@ def device_required(fn):
             ).fetchone()
             if not row or row["status"] != "active":
                 return jsonify(error="unknown or disabled device"), 401
+            device_id = row["device_id"]
+            conn.execute("""
+                INSERT INTO device_checkin_limits(device_id,window_started_at,request_count)
+                VALUES(?,?,1)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    request_count=CASE
+                        WHEN device_checkin_limits.window_started_at <= ? THEN 1
+                        ELSE device_checkin_limits.request_count + 1 END,
+                    window_started_at=CASE
+                        WHEN device_checkin_limits.window_started_at <= ? THEN excluded.window_started_at
+                        ELSE device_checkin_limits.window_started_at END
+            """, (device_id, now_text, cutoff, cutoff))
+            limit_row = conn.execute(
+                "SELECT request_count FROM device_checkin_limits WHERE device_id=?",
+                (device_id,)
+            ).fetchone()
+            if limit_row["request_count"] > app.config["DEVICE_CHECKINS_PER_MINUTE"]:
+                return jsonify(error="device check-in rate limit exceeded; retry shortly"), 429
             conn.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE device_id=?",
-                         (utcnow().isoformat(), request.remote_addr, row["device_id"]))
-        request.device_id = row["device_id"]
+                         (now_text, request.remote_addr, device_id))
+        request.device_id = device_id
         return fn(*args, **kwargs)
     return wrapped
 
@@ -290,7 +316,11 @@ def disable_device(device_id: str):
 @app.post("/api/device/checkin")
 @device_required
 def device_checkin():
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        return jsonify(error="request body must be a JSON object"), 400
     counters = {}
     for field in ("rx_bytes", "tx_bytes"):
         if field in body:
