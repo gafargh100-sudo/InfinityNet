@@ -40,7 +40,8 @@ footer{color:var(--muted);text-align:center;padding:24px;font-size:12px}
 <form id="deviceForm" class="grid"><input id="deviceId" placeholder="Device ID (e.g. phone-001)" required><input id="deviceLabel" placeholder="Friendly name" required><button>Enroll device</button></form>
 <div id="deviceSecret" class="status hidden"></div>
 </div>
-<div class="panel"><h2>Registered devices</h2><div id="devices" class="status">Loading…</div></div>
+<div class="panel"><h2>Registered devices</h2><p class="muted">Assign a saved bandwidth policy to each device. Assignment is a draft until a compatible router enforcement adapter is implemented.</p><div id="devices" class="status">Loading…</div></div>
+<div class="panel"><h2>Reported network usage</h2><p class="muted">Usage is based on device-reported cumulative counters, not verified gateway accounting.</p><div id="usage" class="status">Loading…</div></div>
 <div class="panel">
 <h2>Bandwidth policy</h2>
 <p class="muted">These limits are stored as policy drafts. They are not active traffic shaping rules yet.</p>
@@ -65,10 +66,12 @@ async function api(path, options={}) {
   return data;
 }
 function escapeText(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function formatBytes(value){const n=Number(value)||0;if(n<1024)return n+" B";const units=["KB","MB","GB","TB"];let v=n/1024,i=0;while(v>=1024&&i<units.length-1){v/=1024;i++;}return v.toFixed(2)+" "+units[i];}
 async function refresh(){
   const health = await api("/api/health"); show("health", health.service+" · "+health.status+" · "+health.mode);
-  const [devices, policies, audit] = await Promise.all([api("/api/devices"),api("/api/policies"),api("/api/audit")]);
-  $("devices").innerHTML = devices.devices.length ? "<table><tr><th>Device</th><th>Status</th><th>Last seen</th><th>Action</th></tr>"+devices.devices.map(d=>"<tr><td>"+escapeText(d.label)+"<br><small>"+escapeText(d.device_id)+"</small></td><td>"+escapeText(d.status)+"</td><td>"+escapeText(d.last_seen||"Never")+"</td><td>"+(d.status==="active"?"<button class='secondary' data-disable='"+escapeText(d.device_id)+"'>Disable</button>":"—")+"</td></tr>").join("")+"</table>" : "No devices enrolled yet.";
+  const [devices, policies, audit, usage] = await Promise.all([api("/api/devices"),api("/api/policies"),api("/api/audit"),api("/api/usage")]);
+  $("devices").innerHTML = devices.devices.length ? "<table><tr><th>Device</th><th>Status</th><th>Policy</th><th>Last seen</th><th>Action</th></tr>"+devices.devices.map(d=>"<tr><td>"+escapeText(d.label)+"<br><small>"+escapeText(d.device_id)+"</small></td><td>"+escapeText(d.status)+"</td><td><select data-policy-device='"+escapeText(d.device_id)+"' aria-label='Policy for "+escapeText(d.label)+"'><option value=''>No policy</option>"+policies.policies.map(p=>"<option value='"+p.policy_id+"' "+(d.policy_id===p.policy_id?"selected":"")+">"+escapeText(p.name)+"</option>").join("")+"</select></td><td>"+escapeText(d.last_seen||"Never")+"</td><td>"+(d.status==="active"?"<button class='secondary' data-disable='"+escapeText(d.device_id)+"'>Disable</button>":"—")+"</td></tr>").join("")+"</table>" : "No devices enrolled yet.";
+  $("usage").innerHTML = usage.devices.length ? "<table><tr><th>Device</th><th>Download received</th><th>Upload sent</th><th>Policy</th></tr>"+usage.devices.map(d=>"<tr><td>"+escapeText(d.label)+"</td><td>"+formatBytes(d.rx_bytes)+"</td><td>"+formatBytes(d.tx_bytes)+"</td><td>"+escapeText(d.policy_name||"None")+"</td></tr>").join("")+"</table><small>Source: device-reported counters; not router-verified.</small>" : "No usage reports received yet.";
   $("policies").innerHTML = policies.policies.length ? "<table><tr><th>Policy</th><th>Down</th><th>Up</th><th>State</th></tr>"+policies.policies.map(p=>"<tr><td>"+escapeText(p.name)+"</td><td>"+p.download_mbps+" Mbps</td><td>"+p.upload_mbps+" Mbps</td><td>Draft</td></tr>").join("")+"</table>" : "No policies created yet.";
   $("audit").innerHTML = audit.events.length ? audit.events.map(e=>"<div>"+escapeText(e.created_at)+" · "+escapeText(e.event)+" · "+escapeText(e.subject||"")+"</div>").join("") : "No events yet.";
 }
@@ -76,6 +79,7 @@ $("loginForm").addEventListener("submit",async e=>{e.preventDefault();try{const 
 $("deviceForm").addEventListener("submit",async e=>{e.preventDefault();try{const r=await api("/api/devices",{method:"POST",body:JSON.stringify({device_id:$("deviceId").value,label:$("deviceLabel").value})});$("deviceSecret").classList.remove("hidden");show("deviceSecret","COPY THIS DEVICE TOKEN NOW — it is shown once:\n"+r.device_token);$("deviceForm").reset();await refresh();}catch(err){alert(err.message);}});
 $("policyForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("/api/policies",{method:"POST",body:JSON.stringify({name:$("policyName").value,download_mbps:$("download").value,upload_mbps:$("upload").value})});$("policyForm").reset();await refresh();}catch(err){alert(err.message);}});
 $("devices").addEventListener("click",async e=>{const id=e.target.dataset.disable;if(id&&confirm("Disable device "+id+"?")){try{await api("/api/devices/"+encodeURIComponent(id)+"/disable",{method:"POST"});await refresh();}catch(err){alert(err.message);}}});
+$("devices").addEventListener("change",async e=>{const id=e.target.dataset.policyDevice;if(id){const value=e.target.value;try{await api("/api/devices/"+encodeURIComponent(id)+"/policy",{method:"POST",body:JSON.stringify({policy_id:value?Number(value):null})});await refresh();}catch(err){alert(err.message);}}});
 $("routerBtn").addEventListener("click",async()=>{show("router","Inspecting router…");try{const r=await api("/api/router/status");show("router",JSON.stringify(r.router,null,2));}catch(err){show("router",err.message);}});
 $("refresh").addEventListener("click",()=>refresh().catch(e=>alert(e.message)));
 $("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST"});}catch(err){}token="";$("app").classList.add("hidden");$("login").classList.remove("hidden");show("loginMessage","Signed out.");});
