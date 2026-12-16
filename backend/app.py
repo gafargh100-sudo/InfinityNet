@@ -277,6 +277,11 @@ def device_checkin():
                 return jsonify(error=f"{field} must be a non-negative integer"), 400
             counters[field] = value
     now = utcnow().isoformat()
+    with db() as conn:
+        assigned = conn.execute("""SELECT p.policy_id,p.name,p.download_mbps,p.upload_mbps
+            FROM devices d LEFT JOIN policies p ON p.policy_id=d.policy_id AND p.enabled=1
+            WHERE d.device_id=?""", (request.device_id,)).fetchone()
+    policy = dict(assigned) if assigned and assigned["policy_id"] is not None else None
     usage = {"rx_delta_bytes": 0, "tx_delta_bytes": 0}
     if counters:
         with db() as conn:
@@ -293,7 +298,7 @@ def device_checkin():
                 (device_id,rx_delta_bytes,tx_delta_bytes,rx_total_bytes,tx_total_bytes,recorded_at)
                 VALUES(?,?,?,?,?,?)""", (request.device_id,delta_rx,delta_tx,new_rx,new_tx,now))
             usage = {"rx_delta_bytes": delta_rx, "tx_delta_bytes": delta_tx}
-    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=now, usage=usage)
+    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=now, usage=usage, policy=policy)
 
 
 @app.get("/api/policies")
