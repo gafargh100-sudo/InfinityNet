@@ -77,6 +77,11 @@ class ApiTests(unittest.TestCase):
         assigned = self.client.post("/api/devices/policy-phone/policy",
                                     headers=self.admin_headers(), json={"policy_id": policy_id})
         self.assertEqual(assigned.status_code, 200)
+        device_token = enrolled.get_json()["device_token"]
+        checkin = self.client.post("/api/device/checkin",
+                                   headers={"Authorization": "Bearer " + device_token})
+        self.assertEqual(checkin.get_json()["policy"]["policy_id"], policy_id)
+        self.assertEqual(checkin.get_json()["policy"]["name"], "family")
         device = self.client.get("/api/devices", headers=self.admin_headers()).get_json()["devices"][0]
         self.assertEqual(device["policy_id"], policy_id)
         removed = self.client.post("/api/devices/policy-phone/policy",
