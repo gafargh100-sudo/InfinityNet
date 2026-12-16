@@ -49,3 +49,16 @@ See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), and [Safet
 - Default to read-only diagnostics.
 - Keep user data minimal.
 - Never represent an unverified connection as working internet.
+
+
+## Management backend and dashboard
+
+The repository includes a Flask/SQLite management API in `backend/` and a browser dashboard in `dashboard/index.html`. See [backend setup](backend/README.md).
+
+The prototype supports administrator authentication, device enrollment and check-ins, device disabling, bandwidth policy drafts, audit events, and optional read-only OpenWrt interface inspection.
+
+**Safety status:** bandwidth policies are preview-only. The router adapter is read-only. No router configuration or live traffic shaping is applied. Deploy the backend only on a protected host and keep credentials outside GitHub.
+
+## Pilot planning
+
+See [router integration](docs/ROUTER-INTEGRATION.md) and the [multi-device pilot checklist](docs/MULTI-DEVICE-PILOT.md).
