@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 from werkzeug.security import generate_password_hash
 
 from backend.app import app, init_db
-from backend.lifecycle import HEARTBEAT_TIMEOUT_SECONDS, heartbeat_state, ensure_lifecycle_schema, register_lifecycle
+from backend.lifecycle import HEARTBEAT_TIMEOUT_SECONDS, heartbeat_state, ensure_lifecycle_schema, lifecycle
 
 # Register routes before the shared Flask app handles its first test request.
-register_lifecycle(app)
+app.register_blueprint(lifecycle)
 
 
 class DeviceLifecycleTests(unittest.TestCase):
