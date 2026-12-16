@@ -8,7 +8,7 @@ The Termux agent is a small, read-only Python process. It reports only:
 - network interface names and coarse up/down state
 - whether a default route appears in the local route table
 
-It does not collect browsing history, DNS queries, IP addresses, Wi-Fi passwords, contacts, location, packet contents or per-app traffic. It does not change routes, firewall rules, hotspot settings or VPN configuration. It is not a background daemon and sends nothing until the operator runs `checkin`.
+The agent does not read or transmit browsing history, DNS queries, IP addresses, Wi-Fi passwords, contacts, location, packet contents or per-app traffic. The existing backend separately records the source IP of each check-in as `last_ip`; for a remote server this is the public source address visible to that server. It does not change routes, firewall rules, hotspot settings or VPN configuration. It is not a background daemon and sends nothing until the operator runs `checkin`.
 
 ## Install and inspect in Termux
 
