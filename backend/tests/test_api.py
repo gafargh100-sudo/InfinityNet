@@ -5,6 +5,7 @@ import unittest
 from werkzeug.security import generate_password_hash
 
 from backend.app import app, init_db
+from backend.lifecycle import ensure_lifecycle_schema
 
 
 class ApiTests(unittest.TestCase):
@@ -19,6 +20,7 @@ class ApiTests(unittest.TestCase):
             HEARTBEAT_TIMEOUT_SECONDS=60,
         )
         init_db()
+        ensure_lifecycle_schema()
         self.client = app.test_client()
         response = self.client.post("/api/login", json={
             "username": "test-admin", "password": "test-password-strong"
