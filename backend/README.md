@@ -8,6 +8,8 @@ A small Flask + SQLite management API for a controlled pilot.
 - Requires an administrator password hash before startup.
 - Admin and device credentials are random bearer tokens; only SHA-256 token digests are stored.
 - Device credentials are shown once at enrollment.
+- Customer records store only a display name and optional contact reference; avoid unnecessary personal data.
+- Customer suspension is a backend check-in gate only, not Wi-Fi or gateway enforcement.
 - Device check-ins are rate-limited per device (60 requests/minute by default; configurable with `INFINITYNET_DEVICE_CHECKINS_PER_MINUTE`).
 - Router inspection is read-only and uses a fixed OpenWrt ubus command.
 - Bandwidth policies are stored and previewed only. They are not applied to a router.
@@ -50,6 +52,10 @@ The adapter runs only `ubus call network.interface dump`. It does not write UCI 
 
 - `GET /api/health` — public health check.
 - `POST /api/login` — JSON username/password; returns admin bearer token.
+- `GET/POST /api/customers` — list/create minimal customer account records.
+- `PATCH /api/customers/<id>` — update display name, optional contact reference, or service status (`active`/`suspended`).
+- `POST /api/devices/<id>/customer` — link a device to a customer, or send `{"customer_id": null}` to unassign.
+- Customer suspension blocks linked device check-ins at this backend only. It does not disconnect Wi-Fi clients, change router rules, or enforce service suspension at the gateway.
 - `GET/POST /api/devices` — admin device inventory/enrollment.
 - `POST /api/devices/<id>/disable` — disable a device credential.
 - `POST /api/devices/<id>/rotate-token` — replace an active device credential; the previous token is revoked immediately and the new token is shown once.
