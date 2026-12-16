@@ -24,7 +24,9 @@
 - [x] Add administrator and device authentication
 - [x] Add per-device bandwidth policy assignment (stored only; not enforced)
 - [x] Add device-reported usage counters and usage summary
-- [ ] Add customer/account records with minimal personal data
+- [x] Add customer/account records with minimal personal data (management-only)
+- [x] Link devices to customer records
+- [x] Add service active/suspended state with backend check-in gate only
 - [ ] Add usage reporting and support workflows
 - [ ] Security review and operational testing
 
