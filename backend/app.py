@@ -254,6 +254,28 @@ def create_device():
     return jsonify(device_id=device_id, device_token=raw_token, warning="Copy this token now. It cannot be retrieved later."), 201
 
 
+@app.post("/api/devices/<device_id>/rotate-token")
+@admin_required
+def rotate_device_token(device_id: str):
+    """Replace a device credential; the previous token stops working immediately."""
+    raw_token = secrets.token_urlsafe(32)
+    with db() as conn:
+        cur = conn.execute(
+            "UPDATE devices SET token_hash=? WHERE device_id=? AND status='active'",
+            (token_digest(raw_token), device_id)
+        )
+    if not cur.rowcount:
+        with db() as conn:
+            exists = conn.execute("SELECT status FROM devices WHERE device_id=?",
+                                  (device_id,)).fetchone()
+        if not exists:
+            return jsonify(error="device not found"), 404
+        return jsonify(error="device is disabled; enablement workflow is not available"), 409
+    audit("device_token_rotated", device_id)
+    return jsonify(device_id=device_id, device_token=raw_token,
+                   warning="Copy this token now. The previous token is revoked and this token cannot be retrieved later.")
+
+
 @app.post("/api/devices/<device_id>/disable")
 @admin_required
 def disable_device(device_id: str):
