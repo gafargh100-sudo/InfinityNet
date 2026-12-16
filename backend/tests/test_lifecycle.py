@@ -6,7 +6,10 @@ from datetime import datetime, timedelta, timezone
 from werkzeug.security import generate_password_hash
 
 from backend.app import app, init_db
-from backend.lifecycle import HEARTBEAT_TIMEOUT_SECONDS, heartbeat_state, register_lifecycle
+from backend.lifecycle import HEARTBEAT_TIMEOUT_SECONDS, heartbeat_state, ensure_lifecycle_schema, lifecycle
+
+# Register routes before the shared Flask app handles its first test request.
+app.register_blueprint(lifecycle)
 
 # Register before any test client sends the application's first request.
 register_lifecycle(app)
@@ -23,7 +26,6 @@ class DeviceLifecycleTests(unittest.TestCase):
             DEVICE_CHECKINS_PER_MINUTE=60,
         )
         init_db()
-        from backend.lifecycle import ensure_lifecycle_schema
         ensure_lifecycle_schema()
         self.client = app.test_client()
         login = self.client.post("/api/login", json={
