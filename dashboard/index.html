@@ -78,7 +78,7 @@ $("policyForm").addEventListener("submit",async e=>{e.preventDefault();try{await
 $("devices").addEventListener("click",async e=>{const id=e.target.dataset.disable;if(id&&confirm("Disable device "+id+"?")){try{await api("/api/devices/"+encodeURIComponent(id)+"/disable",{method:"POST"});await refresh();}catch(err){alert(err.message);}}});
 $("routerBtn").addEventListener("click",async()=>{show("router","Inspecting router…");try{const r=await api("/api/router/status");show("router",JSON.stringify(r.router,null,2));}catch(err){show("router",err.message);}});
 $("refresh").addEventListener("click",()=>refresh().catch(e=>alert(e.message)));
-$("logout").addEventListener("click",()=>{token="";$("app").classList.add("hidden");$("login").classList.remove("hidden");show("loginMessage","Signed out.");});
+$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{method:"POST"});}catch(err){}token="";$("app").classList.add("hidden");$("login").classList.remove("hidden");show("loginMessage","Signed out.");});
 api("/api/health").then(r=>show("loginMessage","Backend online · "+r.status)).catch(()=>show("loginMessage","Backend not reachable. Start the API service first."));
 </script>
 </body>
