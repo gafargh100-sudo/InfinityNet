@@ -41,7 +41,7 @@ python scripts/netcheck.py
 4. **Network services:** authentication, monitoring, rate limits and usage records.
 5. **Admin interface:** dashboard for managing users and network health.
 
-See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), and [Safety and Legal](docs/SAFETY-AND-LEGAL.md).
+See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), and [Safety and Legal](docs/SAFETY-AND-LEGAL.md). The [Android first-node agent guide](docs/ANDROID-DEVICE-AGENT.md) explains local setup and secure enrollment.
 
 ## Project principles
 - Build and test in small, verifiable stages.
