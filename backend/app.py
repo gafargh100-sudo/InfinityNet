@@ -1,0 +1,295 @@
+"""INFINITY NET management API.
+
+Safe-by-default prototype. Router integration is read-only; bandwidth policies
+are stored and previewed, never applied to a live gateway by this service.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import subprocess
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from pathlib import Path
+
+from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.security import check_password_hash, generate_password_hash
+
+ROOT = Path(__file__).resolve().parent.parent
+app = Flask(__name__, static_folder=None)
+app.config["DATABASE"] = os.environ.get("INFINITYNET_DB", str(ROOT / "data" / "infinitynet.sqlite3"))
+app.config["ADMIN_USERNAME"] = os.environ.get("INFINITYNET_ADMIN_USER", "admin")
+app.config["ADMIN_PASSWORD_HASH"] = os.environ.get("INFINITYNET_ADMIN_PASSWORD_HASH", "")
+app.config["TOKEN_TTL_HOURS"] = int(os.environ.get("INFINITYNET_TOKEN_TTL_HOURS", "12"))
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def db() -> sqlite3.Connection:
+    path = Path(app.config["DATABASE"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with db() as conn:
+        conn.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS admin_tokens (
+            token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS devices (
+            device_id TEXT PRIMARY KEY, label TEXT NOT NULL,
+            token_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+            last_seen TEXT, last_ip TEXT, created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS policies (
+            policy_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE, download_mbps REAL NOT NULL,
+            upload_mbps REAL NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL,
+            subject TEXT, created_at TEXT NOT NULL
+        );
+        """)
+
+
+def audit(event: str, subject: str | None = None) -> None:
+    with db() as conn:
+        conn.execute("INSERT INTO audit_log(event, subject, created_at) VALUES(?,?,?)",
+                     (event, subject, utcnow().isoformat()))
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def bearer_token() -> str | None:
+    header = request.headers.get("Authorization", "")
+    scheme, _, value = header.partition(" ")
+    return value.strip() if scheme.lower() == "bearer" and value.strip() else None
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        token = bearer_token()
+        if not token:
+            return jsonify(error="administrator authentication required"), 401
+        with db() as conn:
+            row = conn.execute(
+                "SELECT username, expires_at FROM admin_tokens WHERE token_hash=?",
+                (token_digest(token),)
+            ).fetchone()
+        if not row or datetime.fromisoformat(row["expires_at"]) <= utcnow():
+            return jsonify(error="invalid or expired administrator token"), 401
+        request.admin_username = row["username"]
+        return fn(*args, **kwargs)
+    return wrapped
+
+
+def device_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        token = bearer_token()
+        if not token:
+            return jsonify(error="device token required"), 401
+        with db() as conn:
+            row = conn.execute(
+                "SELECT device_id, status FROM devices WHERE token_hash=?",
+                (token_digest(token),)
+            ).fetchone()
+            if not row or row["status"] != "active":
+                return jsonify(error="unknown or disabled device"), 401
+            conn.execute("UPDATE devices SET last_seen=?, last_ip=? WHERE device_id=?",
+                         (utcnow().isoformat(), request.remote_addr, row["device_id"]))
+        request.device_id = row["device_id"]
+        return fn(*args, **kwargs)
+    return wrapped
+
+
+@app.get("/")
+def dashboard():
+    return send_from_directory(ROOT / "dashboard", "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return jsonify(service="INFINITY NET", status="ok", mode="safe-prototype")
+
+
+@app.post("/api/login")
+def login():
+    body = request.get_json(silent=True) or {}
+    username = str(body.get("username", ""))
+    password = str(body.get("password", ""))
+    password_hash = app.config["ADMIN_PASSWORD_HASH"]
+    if not password_hash:
+        return jsonify(error="administrator password hash is not configured"), 503
+    if not hmac.compare_digest(username, app.config["ADMIN_USERNAME"]) or not check_password_hash(password_hash, password):
+        audit("admin_login_failed", username[:80])
+        return jsonify(error="invalid credentials"), 401
+    token = secrets.token_urlsafe(32)
+    expires = utcnow() + timedelta(hours=app.config["TOKEN_TTL_HOURS"])
+    with db() as conn:
+        conn.execute("INSERT INTO admin_tokens(token_hash, username, expires_at) VALUES(?,?,?)",
+                     (token_digest(token), username, expires.isoformat()))
+    audit("admin_login", username)
+    return jsonify(token=token, expires_at=expires.isoformat())
+
+
+@app.get("/api/devices")
+@admin_required
+def list_devices():
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT device_id,label,status,last_seen,last_ip,created_at FROM devices ORDER BY created_at DESC"
+        ).fetchall()
+    return jsonify(devices=[dict(row) for row in rows])
+
+
+@app.post("/api/devices")
+@admin_required
+def create_device():
+    body = request.get_json(silent=True) or {}
+    device_id = str(body.get("device_id", "")).strip()
+    label = str(body.get("label", "")).strip()
+    if not device_id or len(device_id) > 64 or not all(c.isalnum() or c in "-_." for c in device_id):
+        return jsonify(error="device_id must be 1-64 letters, numbers, dots, dashes or underscores"), 400
+    if not label or len(label) > 100:
+        return jsonify(error="label must be 1-100 characters"), 400
+    raw_token = secrets.token_urlsafe(32)
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO devices(device_id,label,token_hash,status,created_at) VALUES(?,?,?,?,?)",
+                (device_id, label, token_digest(raw_token), "active", utcnow().isoformat())
+            )
+    except sqlite3.IntegrityError:
+        return jsonify(error="device_id already exists"), 409
+    audit("device_enrolled", device_id)
+    # The raw credential is returned once; only its hash is persisted.
+    return jsonify(device_id=device_id, device_token=raw_token, warning="Copy this token now. It cannot be retrieved later."), 201
+
+
+@app.post("/api/devices/<device_id>/disable")
+@admin_required
+def disable_device(device_id: str):
+    with db() as conn:
+        cur = conn.execute("UPDATE devices SET status='disabled' WHERE device_id=?", (device_id,))
+    if not cur.rowcount:
+        return jsonify(error="device not found"), 404
+    audit("device_disabled", device_id)
+    return jsonify(device_id=device_id, status="disabled")
+
+
+@app.post("/api/device/checkin")
+@device_required
+def device_checkin():
+    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=utcnow().isoformat())
+
+
+@app.get("/api/policies")
+@admin_required
+def list_policies():
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM policies ORDER BY name").fetchall()
+    return jsonify(policies=[dict(row) for row in rows])
+
+
+@app.post("/api/policies")
+@admin_required
+def create_policy():
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name", "")).strip()
+    try:
+        down = float(body.get("download_mbps"))
+        up = float(body.get("upload_mbps"))
+    except (TypeError, ValueError):
+        return jsonify(error="download_mbps and upload_mbps must be numbers"), 400
+    if not name or len(name) > 80 or not (0 < down <= 10000 and 0 < up <= 10000):
+        return jsonify(error="name required; bandwidth values must be between 0 and 10000 Mbps"), 400
+    try:
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO policies(name,download_mbps,upload_mbps,enabled,created_at) VALUES(?,?,?,?,?)",
+                (name, down, up, 1, utcnow().isoformat())
+            )
+            policy_id = cur.lastrowid
+    except sqlite3.IntegrityError:
+        return jsonify(error="policy name already exists"), 409
+    audit("bandwidth_policy_created", name)
+    return jsonify(policy_id=policy_id, name=name, download_mbps=down, upload_mbps=up,
+                   note="Stored only; not applied to router."), 201
+
+
+@app.get("/api/policies/preview")
+@admin_required
+def policy_preview():
+    with db() as conn:
+        rows = conn.execute("SELECT name,download_mbps,upload_mbps,enabled FROM policies ORDER BY name").fetchall()
+    preview = []
+    for row in rows:
+        # Deliberately illustrative. No shell command is executed and no router is modified.
+        preview.append({
+            "name": row["name"], "enabled": bool(row["enabled"]),
+            "download_mbps": row["download_mbps"], "upload_mbps": row["upload_mbps"],
+            "implementation": "OpenWrt SQM/CAKE policy mapping required",
+            "status": "preview-only"
+        })
+    return jsonify(policies=preview, applied=False)
+
+
+def openwrt_status() -> dict:
+    host = os.environ.get("OPENWRT_HOST", "").strip()
+    user = os.environ.get("OPENWRT_USER", "root").strip()
+    key_path = os.environ.get("OPENWRT_SSH_KEY", "").strip()
+    if not host or not key_path:
+        return {"configured": False, "mode": "read-only", "message": "Set OPENWRT_HOST and OPENWRT_SSH_KEY on the backend host."}
+    if not Path(key_path).is_file():
+        return {"configured": True, "reachable": False, "error": "SSH key file not found on backend host."}
+    # Fixed read-only ubus command; strict host-key checking; no shell input from API callers.
+    command = ["ssh", "-i", key_path, "-o", "BatchMode=yes",
+               "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=5",
+               f"{user}@{host}", "ubus call network.interface dump"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=8, check=False)
+        if result.returncode != 0:
+            return {"configured": True, "reachable": False, "error": result.stderr.strip()[:500]}
+        payload = json.loads(result.stdout)
+        return {"configured": True, "reachable": True, "mode": "read-only",
+                "interfaces": payload.get("interface", [])}
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+        return {"configured": True, "reachable": False, "error": str(exc)[:300]}
+
+
+@app.get("/api/router/status")
+@admin_required
+def router_status():
+    return jsonify(router=openwrt_status())
+
+
+@app.get("/api/audit")
+@admin_required
+def audit_events():
+    with db() as conn:
+        rows = conn.execute("SELECT event,subject,created_at FROM audit_log ORDER BY id DESC LIMIT 100").fetchall()
+    return jsonify(events=[dict(row) for row in rows])
+
+
+if __name__ == "__main__":
+    init_db()
+    if not app.config["ADMIN_PASSWORD_HASH"]:
+        raise SystemExit("Set INFINITYNET_ADMIN_PASSWORD_HASH before starting the service.")
+    app.run(host=os.environ.get("INFINITYNET_BIND", "127.0.0.1"),
+            port=int(os.environ.get("INFINITYNET_PORT", "8080")), debug=False)
