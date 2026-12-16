@@ -25,7 +25,8 @@ app = Flask(__name__, static_folder=None)
 app.config["DATABASE"] = os.environ.get("INFINITYNET_DB", str(ROOT / "data" / "infinitynet.sqlite3"))
 app.config["ADMIN_USERNAME"] = os.environ.get("INFINITYNET_ADMIN_USER", "admin")
 app.config["ADMIN_PASSWORD_HASH"] = os.environ.get("INFINITYNET_ADMIN_PASSWORD_HASH", "")
-app.config["TOKEN_TTL_HOURS"] = int(os.environ.get("INFINITYNET_TOKEN_TTL_HOURS", "12"))
+app.config["TOKEN_TTL_HOURS"] = max(1, min(24, int(os.environ.get("INFINITYNET_TOKEN_TTL_HOURS", "12"))))
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 
 def utcnow() -> datetime:
@@ -56,6 +57,11 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS admin_tokens (
             token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            ip_address TEXT NOT NULL, attempted_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time
+            ON login_attempts(ip_address, attempted_at);
         CREATE TABLE IF NOT EXISTS devices (
             device_id TEXT PRIMARY KEY, label TEXT NOT NULL,
             token_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
@@ -104,6 +110,7 @@ def admin_required(fn):
         if not row or datetime.fromisoformat(row["expires_at"]) <= utcnow():
             return jsonify(error="invalid or expired administrator token"), 401
         request.admin_username = row["username"]
+        request.admin_token_hash = token_digest(token)
         return fn(*args, **kwargs)
     return wrapped
 
@@ -128,6 +135,16 @@ def device_required(fn):
     return wrapped
 
 
+@app.after_request
+def security_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
+    return response
+
+
 @app.get("/")
 def dashboard():
     return send_from_directory(ROOT / "dashboard", "index.html")
@@ -146,9 +163,25 @@ def login():
     password_hash = app.config["ADMIN_PASSWORD_HASH"]
     if not password_hash:
         return jsonify(error="administrator password hash is not configured"), 503
-    if not hmac.compare_digest(username, app.config["ADMIN_USERNAME"]) or not check_password_hash(password_hash, password):
+    client_ip = request.remote_addr or "unknown"
+    cutoff = (utcnow() - timedelta(minutes=10)).isoformat()
+    with db() as conn:
+        conn.execute("DELETE FROM login_attempts WHERE attempted_at < ?", (cutoff,))
+        attempts = conn.execute(
+            "SELECT COUNT(*) FROM login_attempts WHERE ip_address=? AND attempted_at>=?",
+            (client_ip, cutoff)
+        ).fetchone()[0]
+    if attempts >= 5:
+        return jsonify(error="too many login attempts; try again in 10 minutes"), 429
+    valid = hmac.compare_digest(username, app.config["ADMIN_USERNAME"]) and check_password_hash(password_hash, password)
+    if not valid:
+        with db() as conn:
+            conn.execute("INSERT INTO login_attempts(ip_address,attempted_at) VALUES(?,?)",
+                         (client_ip, utcnow().isoformat()))
         audit("admin_login_failed", username[:80])
         return jsonify(error="invalid credentials"), 401
+    with db() as conn:
+        conn.execute("DELETE FROM login_attempts WHERE ip_address=?", (client_ip,))
     token = secrets.token_urlsafe(32)
     expires = utcnow() + timedelta(hours=app.config["TOKEN_TTL_HOURS"])
     with db() as conn:
@@ -156,6 +189,15 @@ def login():
                      (token_digest(token), username, expires.isoformat()))
     audit("admin_login", username)
     return jsonify(token=token, expires_at=expires.isoformat())
+
+
+@app.post("/api/logout")
+@admin_required
+def logout():
+    with db() as conn:
+        conn.execute("DELETE FROM admin_tokens WHERE token_hash=?", (request.admin_token_hash,))
+    audit("admin_logout", request.admin_username)
+    return jsonify(status="signed-out")
 
 
 @app.get("/api/devices")
