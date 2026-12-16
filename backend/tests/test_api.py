@@ -43,6 +43,56 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(checkin.status_code, 200)
         self.assertEqual(checkin.get_json()["device_id"], "phone-001")
 
+    def test_device_usage_counters_record_deltas(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "usage-phone", "label": "Usage phone"})
+        device_token = enrolled.get_json()["device_token"]
+        headers = {"Authorization": "Bearer " + device_token}
+        first = self.client.post("/api/device/checkin", headers=headers,
+                                 json={"rx_bytes": 1000, "tx_bytes": 200})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.get_json()["usage"]["rx_delta_bytes"], 1000)
+        second = self.client.post("/api/device/checkin", headers=headers,
+                                  json={"rx_bytes": 1450, "tx_bytes": 275})
+        self.assertEqual(second.get_json()["usage"]["rx_delta_bytes"], 450)
+        self.assertEqual(second.get_json()["usage"]["tx_delta_bytes"], 75)
+        usage = self.client.get("/api/usage", headers=self.admin_headers()).get_json()
+        self.assertEqual(usage["devices"][0]["rx_bytes"], 1450)
+        self.assertEqual(usage["source"], "device-reported counters; not router-verified")
+
+    def test_device_usage_counter_reset_never_goes_negative(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "reset-phone", "label": "Reset phone"})
+        headers = {"Authorization": "Bearer " + enrolled.get_json()["device_token"]}
+        self.client.post("/api/device/checkin", headers=headers, json={"rx_bytes": 900})
+        reset = self.client.post("/api/device/checkin", headers=headers, json={"rx_bytes": 20})
+        self.assertEqual(reset.get_json()["usage"]["rx_delta_bytes"], 0)
+
+    def test_assign_and_remove_device_policy(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "policy-phone", "label": "Policy phone"})
+        created = self.client.post("/api/policies", headers=self.admin_headers(),
+                                   json={"name": "family", "download_mbps": 20, "upload_mbps": 5})
+        policy_id = created.get_json()["policy_id"]
+        assigned = self.client.post("/api/devices/policy-phone/policy",
+                                    headers=self.admin_headers(), json={"policy_id": policy_id})
+        self.assertEqual(assigned.status_code, 200)
+        device = self.client.get("/api/devices", headers=self.admin_headers()).get_json()["devices"][0]
+        self.assertEqual(device["policy_id"], policy_id)
+        removed = self.client.post("/api/devices/policy-phone/policy",
+                                   headers=self.admin_headers(), json={"policy_id": None})
+        self.assertEqual(removed.status_code, 200)
+        self.assertIsNone(self.client.get("/api/devices", headers=self.admin_headers())
+                          .get_json()["devices"][0]["policy_id"])
+
+    def test_usage_counter_rejects_invalid_values(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "bad-counter", "label": "Bad counter"})
+        headers = {"Authorization": "Bearer " + enrolled.get_json()["device_token"]}
+        response = self.client.post("/api/device/checkin", headers=headers,
+                                    json={"rx_bytes": -1})
+        self.assertEqual(response.status_code, 400)
+
     def test_bandwidth_policy_is_preview_only(self):
         response = self.client.post("/api/policies", headers=self.admin_headers(),
                                     json={"name": "standard", "download_mbps": 10, "upload_mbps": 2})
