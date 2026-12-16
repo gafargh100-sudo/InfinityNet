@@ -11,7 +11,7 @@ A small Flask + SQLite management API for a controlled pilot.
 - Customer records store only a display name and optional contact reference; avoid unnecessary personal data.
 - Customer suspension is a backend check-in gate only, not Wi-Fi or gateway enforcement.
 - Device check-ins are rate-limited per device (60 requests/minute by default; configurable with `INFINITYNET_DEVICE_CHECKINS_PER_MINUTE`).
-- Router inspection is read-only and uses a fixed OpenWrt ubus command.
+- Router inspection is read-only and uses a fixed OpenWrt ubus command. The adapter capability contract is explicit; unsupported features fail closed.
 - Bandwidth policies are stored and previewed only. They are not applied to a router.
 
 Do not expose this development server directly to the public internet. Put it behind a properly configured HTTPS reverse proxy and firewall before remote administration.
@@ -64,7 +64,8 @@ The adapter runs only `ubus call network.interface dump`. It does not write UCI 
 - `GET /api/usage` — admin usage summary and latest device-reported counter samples. These values are not router-verified and depend on the reporting device.
 - `GET/POST /api/policies` — admin bandwidth policy inventory/create.
 - `GET /api/policies/preview` — preview only; no router changes.
-- `GET /api/router/status` — read-only OpenWrt interface status.
+- `GET /api/router/capabilities` — authenticated OpenWrt adapter contract; currently only gateway interface status is declared supported.
+- `GET /api/router/status` — read-only OpenWrt interface status; requires a pre-trusted SSH host key. Model/firmware identity is not yet detected.
 - `GET /api/audit` — recent administrative events.
 
 Example device check-in:
