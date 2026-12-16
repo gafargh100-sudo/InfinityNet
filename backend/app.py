@@ -65,7 +65,9 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS devices (
             device_id TEXT PRIMARY KEY, label TEXT NOT NULL,
             token_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
-            last_seen TEXT, last_ip TEXT, created_at TEXT NOT NULL
+            last_seen TEXT, last_ip TEXT, created_at TEXT NOT NULL,
+            policy_id INTEGER, rx_bytes INTEGER NOT NULL DEFAULT 0,
+            tx_bytes INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS policies (
             policy_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,11 +75,26 @@ def init_db() -> None:
             upload_mbps REAL NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS usage_samples (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL,
+            rx_delta_bytes INTEGER NOT NULL, tx_delta_bytes INTEGER NOT NULL,
+            rx_total_bytes INTEGER NOT NULL, tx_total_bytes INTEGER NOT NULL,
+            recorded_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_usage_device_time
+            ON usage_samples(device_id, recorded_at);
         CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL,
             subject TEXT, created_at TEXT NOT NULL
         );
         """)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(devices)")}
+        if "policy_id" not in columns:
+            conn.execute("ALTER TABLE devices ADD COLUMN policy_id INTEGER")
+        if "rx_bytes" not in columns:
+            conn.execute("ALTER TABLE devices ADD COLUMN rx_bytes INTEGER NOT NULL DEFAULT 0")
+        if "tx_bytes" not in columns:
+            conn.execute("ALTER TABLE devices ADD COLUMN tx_bytes INTEGER NOT NULL DEFAULT 0")
 
 
 def audit(event: str, subject: str | None = None) -> None:
@@ -205,7 +222,10 @@ def logout():
 def list_devices():
     with db() as conn:
         rows = conn.execute(
-            "SELECT device_id,label,status,last_seen,last_ip,created_at FROM devices ORDER BY created_at DESC"
+            """SELECT d.device_id,d.label,d.status,d.last_seen,d.last_ip,d.created_at,
+                      d.policy_id,p.name AS policy_name,d.rx_bytes,d.tx_bytes
+               FROM devices d LEFT JOIN policies p ON p.policy_id=d.policy_id
+               ORDER BY d.created_at DESC"""
         ).fetchall()
     return jsonify(devices=[dict(row) for row in rows])
 
@@ -248,7 +268,32 @@ def disable_device(device_id: str):
 @app.post("/api/device/checkin")
 @device_required
 def device_checkin():
-    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=utcnow().isoformat())
+    body = request.get_json(silent=True) or {}
+    counters = {}
+    for field in ("rx_bytes", "tx_bytes"):
+        if field in body:
+            value = body[field]
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 9_223_372_036_854_775_807:
+                return jsonify(error=f"{field} must be a non-negative integer"), 400
+            counters[field] = value
+    now = utcnow().isoformat()
+    usage = {"rx_delta_bytes": 0, "tx_delta_bytes": 0}
+    if counters:
+        with db() as conn:
+            row = conn.execute("SELECT rx_bytes,tx_bytes FROM devices WHERE device_id=?",
+                               (request.device_id,)).fetchone()
+            old_rx, old_tx = row["rx_bytes"], row["tx_bytes"]
+            new_rx = counters.get("rx_bytes", old_rx)
+            new_tx = counters.get("tx_bytes", old_tx)
+            delta_rx = new_rx - old_rx if new_rx >= old_rx else 0
+            delta_tx = new_tx - old_tx if new_tx >= old_tx else 0
+            conn.execute("UPDATE devices SET rx_bytes=?,tx_bytes=? WHERE device_id=?",
+                         (new_rx, new_tx, request.device_id))
+            conn.execute("""INSERT INTO usage_samples
+                (device_id,rx_delta_bytes,tx_delta_bytes,rx_total_bytes,tx_total_bytes,recorded_at)
+                VALUES(?,?,?,?,?,?)""", (request.device_id,delta_rx,delta_tx,new_rx,new_tx,now))
+            usage = {"rx_delta_bytes": delta_rx, "tx_delta_bytes": delta_tx}
+    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=now, usage=usage)
 
 
 @app.get("/api/policies")
@@ -283,6 +328,40 @@ def create_policy():
     audit("bandwidth_policy_created", name)
     return jsonify(policy_id=policy_id, name=name, download_mbps=down, upload_mbps=up,
                    note="Stored only; not applied to router."), 201
+
+
+@app.post("/api/devices/<device_id>/policy")
+@admin_required
+def assign_device_policy(device_id: str):
+    body = request.get_json(silent=True) or {}
+    policy_id = body.get("policy_id")
+    if policy_id is not None and (isinstance(policy_id, bool) or not isinstance(policy_id, int)):
+        return jsonify(error="policy_id must be an integer or null"), 400
+    with db() as conn:
+        device = conn.execute("SELECT device_id FROM devices WHERE device_id=?", (device_id,)).fetchone()
+        if not device:
+            return jsonify(error="device not found"), 404
+        if policy_id is not None and not conn.execute(
+            "SELECT 1 FROM policies WHERE policy_id=? AND enabled=1", (policy_id,)
+        ).fetchone():
+            return jsonify(error="enabled policy not found"), 404
+        conn.execute("UPDATE devices SET policy_id=? WHERE device_id=?", (policy_id, device_id))
+    audit("device_policy_assigned" if policy_id is not None else "device_policy_removed", device_id)
+    return jsonify(device_id=device_id, policy_id=policy_id,
+                   note="Assignment is recorded only; no live router enforcement.")
+
+
+@app.get("/api/usage")
+@admin_required
+def usage_summary():
+    with db() as conn:
+        rows = conn.execute("""SELECT d.device_id,d.label,d.rx_bytes,d.tx_bytes,
+            p.name AS policy_name FROM devices d LEFT JOIN policies p ON p.policy_id=d.policy_id
+            ORDER BY d.label""").fetchall()
+        samples = conn.execute("""SELECT device_id,rx_delta_bytes,tx_delta_bytes,recorded_at
+            FROM usage_samples ORDER BY id DESC LIMIT 100""").fetchall()
+    return jsonify(devices=[dict(row) for row in rows], recent_samples=[dict(row) for row in samples],
+                   units="bytes", source="device-reported counters; not router-verified")
 
 
 @app.get("/api/policies/preview")
