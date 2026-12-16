@@ -7,31 +7,33 @@ INFINITY NET is being developed in stages: first as an Android/Termux network di
 ## Important
 INFINITY NET does not generate internet access, provide free data, bypass carrier billing, or defeat network authentication. Every deployment requires an authorized upstream connection (for example, fibre, fixed wireless, satellite, or Wi-Fi access you are permitted to use).
 
-## Current stage: Stage 1
-The first prototype is a read-only Python diagnostic utility. It checks:
-- Android/Linux network interfaces and routes where available
-- DNS name resolution
-- Outbound internet reachability
-- HTTPS connectivity
-
-It does not change device settings, routes, firewall rules, or carrier configuration.
+## Current stage
+The project includes:
+- Read-only Android/Linux network diagnostics.
+- A native Python command engine.
+- A minimal Android first-node agent with explicit, limited telemetry.
+- A Flask/SQLite management API with authenticated enrollment and check-ins.
+- Device credential rotation/revocation and server-received heartbeat monitoring.
+- A production WSGI entry point and non-root Docker image.
+- A GitHub Actions workflow for tests and container builds.
 
 ## Run on Android with Termux
 
-Install Python if needed:
-
 ```sh
 pkg update
-pkg install python
-```
-
-Clone the repository:
-
-```sh
+pkg install python git
 git clone https://github.com/gafargh100-sudo/InfinityNet.git
 cd InfinityNet
-python scripts/netcheck.py
+python -m unittest discover -s tests -v
+python -m infinitynet agent init
+python -m infinitynet agent status
 ```
+
+See [Android first-node agent guide](docs/ANDROID-DEVICE-AGENT.md).
+
+## Backend deployment
+
+See [backend setup](backend/README.md) and the [production deployment guide](docs/DEPLOYMENT.md). GitHub Actions tests and builds the image; it does not deploy a public service. Production requires a hosting target, persistent storage, HTTPS termination, and protected environment secrets.
 
 ## Planned architecture
 
@@ -41,7 +43,7 @@ python scripts/netcheck.py
 4. **Network services:** authentication, monitoring, rate limits and usage records.
 5. **Admin interface:** dashboard for managing users and network health.
 
-See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), and [Safety and Legal](docs/SAFETY-AND-LEGAL.md). The [Android first-node agent guide](docs/ANDROID-DEVICE-AGENT.md) explains local setup and secure enrollment.
+See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), [Safety and Legal](docs/SAFETY-AND-LEGAL.md), [router integration](docs/ROUTER-INTEGRATION.md), and the [multi-device pilot checklist](docs/MULTI-DEVICE-PILOT.md).
 
 ## Project principles
 - Build and test in small, verifiable stages.
@@ -49,16 +51,4 @@ See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), and [Safet
 - Default to read-only diagnostics.
 - Keep user data minimal.
 - Never represent an unverified connection as working internet.
-
-
-## Management backend and dashboard
-
-The repository includes a Flask/SQLite management API in `backend/` and a browser dashboard in `dashboard/index.html`. See [backend setup](backend/README.md).
-
-The prototype supports administrator authentication, device enrollment and check-ins, device disabling, bandwidth policy drafts, audit events, and optional read-only OpenWrt interface inspection.
-
-**Safety status:** bandwidth policies are preview-only. The router adapter is read-only. No router configuration or live traffic shaping is applied. Deploy the backend only on a protected host and keep credentials outside GitHub.
-
-## Pilot planning
-
-See [router integration](docs/ROUTER-INTEGRATION.md) and the [multi-device pilot checklist](docs/MULTI-DEVICE-PILOT.md).
+- Never claim gateway enforcement unless it is implemented and independently verified.
