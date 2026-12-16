@@ -1,0 +1,24 @@
+services:
+  infinitynet-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      INFINITYNET_DB: /data/infinitynet.sqlite3
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - infinitynet-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  infinitynet-data:
