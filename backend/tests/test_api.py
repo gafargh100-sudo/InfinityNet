@@ -43,6 +43,32 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(checkin.status_code, 200)
         self.assertEqual(checkin.get_json()["device_id"], "phone-001")
 
+    def test_device_token_rotation_revokes_previous_token(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "rotate-phone", "label": "Rotate phone"})
+        old_token = enrolled.get_json()["device_token"]
+        rotated = self.client.post("/api/devices/rotate-phone/rotate-token",
+                                   headers=self.admin_headers())
+        self.assertEqual(rotated.status_code, 200)
+        new_token = rotated.get_json()["device_token"]
+        self.assertNotEqual(old_token, new_token)
+        old_checkin = self.client.post("/api/device/checkin",
+                                       headers={"Authorization": "Bearer " + old_token})
+        self.assertEqual(old_checkin.status_code, 401)
+        new_checkin = self.client.post("/api/device/checkin",
+                                       headers={"Authorization": "Bearer " + new_token})
+        self.assertEqual(new_checkin.status_code, 200)
+        events = self.client.get("/api/audit", headers=self.admin_headers()).get_json()["events"]
+        self.assertTrue(any(e["event"] == "device_token_rotated" for e in events))
+
+    def test_disabled_device_token_cannot_be_rotated(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "disabled-rotate", "label": "Disabled"})
+        self.client.post("/api/devices/disabled-rotate/disable", headers=self.admin_headers())
+        response = self.client.post("/api/devices/disabled-rotate/rotate-token",
+                                    headers=self.admin_headers())
+        self.assertEqual(response.status_code, 409)
+
     def test_device_usage_counters_record_deltas(self):
         enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
                                     json={"device_id": "usage-phone", "label": "Usage phone"})
