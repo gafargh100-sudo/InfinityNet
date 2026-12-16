@@ -23,6 +23,8 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r backend/requirements.txt
       - name: Compile Python files
-        run: python -m compileall -q backend scripts
+        run: python -m compileall -q backend scripts infinitynet tests
+      - name: Run native CLI tests
+        run: python -m unittest discover -s tests -v
       - name: Run API tests
         run: python -m unittest discover -s backend/tests -v
