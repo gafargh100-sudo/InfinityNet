@@ -28,7 +28,6 @@ app.config["ADMIN_PASSWORD_HASH"] = os.environ.get("INFINITYNET_ADMIN_PASSWORD_H
 app.config["TOKEN_TTL_HOURS"] = max(1, min(24, int(os.environ.get("INFINITYNET_TOKEN_TTL_HOURS", "12"))))
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 app.config["DEVICE_CHECKINS_PER_MINUTE"] = max(1, int(os.environ.get("INFINITYNET_DEVICE_CHECKINS_PER_MINUTE", "60")))
-app.config["HEARTBEAT_TIMEOUT_SECONDS"] = max(30, min(86400, int(os.environ.get("INFINITYNET_HEARTBEAT_TIMEOUT_SECONDS", "180"))))
 
 
 def utcnow() -> datetime:
@@ -498,48 +497,6 @@ def device_checkin():
             usage = {"rx_delta_bytes": delta_rx, "tx_delta_bytes": delta_tx}
     return jsonify(device_id=request.device_id, status="accepted", checked_in_at=now,
                    usage=usage, policy=policy, report_received=report is not None)
-
-
-@app.get("/api/monitoring/heartbeats")
-@admin_required
-def monitoring_heartbeats():
-    """Return server-derived liveness states from authenticated device check-ins."""
-    now = utcnow()
-    timeout = app.config["HEARTBEAT_TIMEOUT_SECONDS"]
-    stale_after = timeout * 3
-    with db() as conn:
-        rows = conn.execute(
-            "SELECT device_id,label,status,last_seen FROM devices ORDER BY created_at DESC"
-        ).fetchall()
-    devices = []
-    for row in rows:
-        last_seen = datetime.fromisoformat(row["last_seen"]) if row["last_seen"] else None
-        age = max(0, int((now - last_seen).total_seconds())) if last_seen else None
-        if row["status"] != "active":
-            state = "disabled"
-        elif age is None:
-            state = "never_seen"
-        elif age <= timeout:
-            state = "online"
-        elif age <= stale_after:
-            state = "stale"
-        else:
-            state = "offline"
-        devices.append({
-            "device_id": row["device_id"],
-            "label": row["label"],
-            "enrollment_status": row["status"],
-            "heartbeat_state": state,
-            "last_seen": row["last_seen"],
-            "seconds_since_checkin": age,
-        })
-    return jsonify(
-        generated_at=now.isoformat(),
-        heartbeat_timeout_seconds=timeout,
-        stale_after_seconds=stale_after,
-        source="server-observed authenticated check-in timestamps",
-        devices=devices,
-    )
 
 
 @app.get("/api/devices/<device_id>/report")
