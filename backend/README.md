@@ -59,6 +59,8 @@ The adapter runs only `ubus call network.interface dump`. It does not write UCI 
 - `GET/POST /api/devices` — admin device inventory/enrollment.
 - `POST /api/devices/<id>/disable` — disable a device credential.
 - `POST /api/devices/<id>/rotate-token` — replace an active device credential; the previous token is revoked immediately and the new token is shown once.
+- `POST /api/device/checkin` — device bearer-token check-in; the Android first-node agent may include a strictly validated, minimal `agent` report.
+- `GET /api/devices/<id>/report` — administrator-only latest device-reported agent telemetry; values are not independently verified.
 - `POST /api/device/checkin` — device bearer-token check-in; limited per device to 60 requests/minute by default. Requires a JSON object and optionally accepts cumulative integer `rx_bytes` and `tx_bytes` counters; returns the assigned policy (if any). Counter resets establish a fresh baseline and never create negative usage.
 - `POST /api/devices/<id>/policy` — assign an enabled policy with `{"policy_id": 1}`, or remove assignment with `{"policy_id": null}`. Assignment is recorded only; it does not shape traffic.
 - `GET /api/usage` — admin usage summary and latest device-reported counter samples. These values are not router-verified and depend on the reporting device.
