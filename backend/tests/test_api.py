@@ -1,10 +1,11 @@
 import os
 import tempfile
 import unittest
+from datetime import timedelta
 
 from werkzeug.security import generate_password_hash
 
-from backend.app import app, init_db
+from backend.app import app, db, init_db, utcnow
 
 
 class ApiTests(unittest.TestCase):
@@ -16,6 +17,7 @@ class ApiTests(unittest.TestCase):
             ADMIN_USERNAME="test-admin",
             ADMIN_PASSWORD_HASH=generate_password_hash("test-password-strong"),
             DEVICE_CHECKINS_PER_MINUTE=60,
+            HEARTBEAT_TIMEOUT_SECONDS=60,
         )
         init_db()
         self.client = app.test_client()
@@ -30,6 +32,45 @@ class ApiTests(unittest.TestCase):
 
     def admin_headers(self):
         return {"Authorization": "Bearer " + self.admin}
+
+    def test_heartbeat_states_are_derived_from_server_checkins(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "heartbeat-phone", "label": "Heartbeat phone"})
+        self.assertEqual(enrolled.status_code, 201)
+        headers = self.admin_headers()
+        listing = self.client.get("/api/monitoring/heartbeats", headers=headers).get_json()
+        self.assertEqual(listing["devices"][0]["heartbeat_state"], "never_seen")
+        token = enrolled.get_json()["device_token"]
+        self.client.post("/api/device/checkin",
+                         headers={"Authorization": "Bearer " + token})
+        online = self.client.get("/api/monitoring/heartbeats", headers=headers).get_json()
+        self.assertEqual(online["devices"][0]["heartbeat_state"], "online")
+        with db() as conn:
+            old = (utcnow() - timedelta(seconds=120)).isoformat()
+            conn.execute("UPDATE devices SET last_seen=? WHERE device_id=?",
+                         (old, "heartbeat-phone"))
+        stale = self.client.get("/api/monitoring/heartbeats", headers=headers).get_json()
+        self.assertEqual(stale["devices"][0]["heartbeat_state"], "stale")
+        with db() as conn:
+            old = (utcnow() - timedelta(seconds=240)).isoformat()
+            conn.execute("UPDATE devices SET last_seen=? WHERE device_id=?",
+                         (old, "heartbeat-phone"))
+        offline = self.client.get("/api/monitoring/heartbeats", headers=headers).get_json()
+        self.assertEqual(offline["devices"][0]["heartbeat_state"], "offline")
+
+    def test_heartbeat_endpoint_is_admin_only_and_disabled_is_distinct(self):
+        enrolled = self.client.post("/api/devices", headers=self.admin_headers(),
+                                    json={"device_id": "disabled-heartbeat", "label": "Disabled"})
+        self.assertEqual(self.client.get("/api/monitoring/heartbeats").status_code, 401)
+        self.client.post("/api/devices/disabled-heartbeat/disable",
+                         headers=self.admin_headers())
+        listing = self.client.get("/api/monitoring/heartbeats",
+                                  headers=self.admin_headers()).get_json()
+        self.assertEqual(listing["devices"][0]["heartbeat_state"], "disabled")
+        token = enrolled.get_json()["device_token"]
+        denied = self.client.post("/api/device/checkin",
+                                  headers={"Authorization": "Bearer " + token})
+        self.assertEqual(denied.status_code, 401)
 
     def test_admin_routes_require_auth(self):
         self.assertEqual(self.client.get("/api/devices").status_code, 401)
