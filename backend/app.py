@@ -97,6 +97,11 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL,
             subject TEXT, created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS device_reports (
+            device_id TEXT PRIMARY KEY, report_json TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            FOREIGN KEY(device_id) REFERENCES devices(device_id)
+        );
         """)
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(devices)")}
         if "policy_id" not in columns:
@@ -433,6 +438,9 @@ def device_checkin():
         body = {}
     if not isinstance(body, dict):
         return jsonify(error="request body must be a JSON object"), 400
+    allowed_fields = {"rx_bytes", "tx_bytes", "agent"}
+    if set(body) - allowed_fields:
+        return jsonify(error="unsupported check-in fields"), 400
     counters = {}
     for field in ("rx_bytes", "tx_bytes"):
         if field in body:
@@ -440,7 +448,32 @@ def device_checkin():
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 9_223_372_036_854_775_807:
                 return jsonify(error=f"{field} must be a non-negative integer"), 400
             counters[field] = value
+    report = body.get("agent")
+    if report is not None:
+        expected = {"agent_version", "platform", "os_release", "python_version", "interfaces", "default_route"}
+        if not isinstance(report, dict) or set(report) != expected:
+            return jsonify(error="agent report has an invalid schema"), 400
+        for field, limit in (("agent_version", 32), ("platform", 64), ("os_release", 64), ("python_version", 32)):
+            value = report.get(field)
+            if not isinstance(value, str) or not value or len(value) > limit:
+                return jsonify(error=f"agent.{field} must be a non-empty string of at most {limit} characters"), 400
+        interfaces = report.get("interfaces")
+        if not isinstance(interfaces, list) or len(interfaces) > 32:
+            return jsonify(error="agent.interfaces must be a list of at most 32 entries"), 400
+        for interface in interfaces:
+            if (not isinstance(interface, dict) or set(interface) != {"name", "up"}
+                    or not isinstance(interface["name"], str) or not interface["name"]
+                    or len(interface["name"]) > 15 or not isinstance(interface["up"], bool)):
+                return jsonify(error="agent interface entry is invalid"), 400
+        if not isinstance(report.get("default_route"), bool):
+            return jsonify(error="agent.default_route must be boolean"), 400
     now = utcnow().isoformat()
+    if report is not None:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO device_reports(device_id,report_json,received_at) VALUES(?,?,?) "
+                "ON CONFLICT(device_id) DO UPDATE SET report_json=excluded.report_json, received_at=excluded.received_at",
+                (request.device_id, json.dumps(report, separators=(",", ":")), now))
     with db() as conn:
         assigned = conn.execute("""SELECT p.policy_id,p.name,p.download_mbps,p.upload_mbps
             FROM devices d LEFT JOIN policies p ON p.policy_id=d.policy_id AND p.enabled=1
@@ -462,7 +495,21 @@ def device_checkin():
                 (device_id,rx_delta_bytes,tx_delta_bytes,rx_total_bytes,tx_total_bytes,recorded_at)
                 VALUES(?,?,?,?,?,?)""", (request.device_id,delta_rx,delta_tx,new_rx,new_tx,now))
             usage = {"rx_delta_bytes": delta_rx, "tx_delta_bytes": delta_tx}
-    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=now, usage=usage, policy=policy)
+    return jsonify(device_id=request.device_id, status="accepted", checked_in_at=now,
+                   usage=usage, policy=policy, report_received=report is not None)
+
+
+@app.get("/api/devices/<device_id>/report")
+@admin_required
+def device_report(device_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT report_json,received_at FROM device_reports WHERE device_id=?",
+                           (device_id,)).fetchone()
+    if not row:
+        return jsonify(error="device report not found"), 404
+    return jsonify(device_id=device_id, report=json.loads(row["report_json"]),
+                   received_at=row["received_at"],
+                   provenance="device-reported; not independently verified")
 
 
 @app.get("/api/policies")
