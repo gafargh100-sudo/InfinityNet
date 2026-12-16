@@ -43,10 +43,11 @@ python -m venv .venv
 . .venv/bin/activate
 pip install -r backend/requirements.txt
 export INFINITYNET_ADMIN_PASSWORD_HASH='YOUR_GENERATED_HASH'
-python backend/app.py
+export INFINITYNET_DB="$PWD/data/infinitynet.sqlite3"
+gunicorn --bind 127.0.0.1:8080 backend.wsgi:app
 ```
 
-The development server binds to localhost by default.
+The WSGI entry point initializes the database and lifecycle routes. The development-only Flask runner does not load the lifecycle blueprint.
 
 ## Container
 
