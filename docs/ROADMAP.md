@@ -1,4 +1,29 @@
-# INFINITY NET — Roadmap
+# INFINITY NET — Global Infrastructure Roadmap
+
+**North star:** build a secure, dependable network technology and connectivity provider capable of operating at international scale. Scale is earned through measured reliability, verified enforcement, lawful infrastructure, strong operations, and customer trust—not feature count.
+
+## Long-term company capability tracks
+
+These tracks describe the destination. They are not claims that the capabilities already exist.
+
+- [ ] **Network operations:** multi-site inventory, configuration control, monitoring, alerting, incident response, and audited change management.
+- [ ] **Carrier-grade reliability:** redundancy, failover, capacity planning, service-level objectives, disaster recovery, and measured availability.
+- [ ] **Gateway and access platform:** tested adapters for supported hardware, identity/access integration, real traffic accounting, and verified policy enforcement.
+- [ ] **Security and trust:** secure development lifecycle, vulnerability management, independent penetration testing, privacy-by-design, and abuse response.
+- [ ] **Customer and commercial systems:** provisioning, billing integration, support, service status, transparent usage records, and service-level reporting.
+- [ ] **Infrastructure expansion:** multiple upstream providers, fibre/fixed wireless/satellite partnerships where appropriate, points of presence, and regional network design.
+- [ ] **International readiness:** country-by-country legal review, licensing/authorizations, data protection, lawful operations, local partnerships, and support capability.
+- [ ] **Engineering scale:** documented APIs, versioned configuration, observability, automated deployment, load testing, and resilient data architecture.
+
+## Stage gates
+
+1. **Lab:** reproducible tests and safe prototypes.
+2. **Pilot:** real authorized hardware, limited users, documented rollback, measured performance.
+3. **Production:** security review, support ownership, monitoring, backups, incident process, and service objectives.
+4. **Multi-site:** redundant upstreams and gateways, centralized operations, regional support.
+5. **International:** local authorization and operating partners in every target market.
+
+Never mark a capability complete because a dashboard displays a setting. Completion requires implementation evidence and tests appropriate to that stage.
 
 ## Stage 1: Android diagnostics
 - [x] Define project scope and lawful connectivity model
