@@ -83,7 +83,7 @@ def _load_config(path: str | Path = CONFIG_PATH) -> dict:
     for item in dns:
         try:
             ip = ipaddress.ip_address(item)
-        except ValueError:
+        except (ValueError, TypeError):
             raise DataPlaneError(f"Upstream DNS must be a literal IP address: {item!r}") from None
         if ip.version != 4 or ip.is_unspecified or ip.is_multicast:
             raise DataPlaneError("Upstream DNS resolvers must be usable IPv4 addresses.")
@@ -115,6 +115,14 @@ def _preflight(config: dict) -> dict:
             f"LAN address {config['lan_address']} is not assigned to {config['lan_interface']}; "
             "configure the LAN interface first."
         )
+    wan_addresses = json.loads(_run(["ip", "-j", "addr", "show", "dev", config["wan_interface"]]))
+    lan_network = ipaddress.ip_network(config["lan_cidr"])
+    for iface in wan_addresses:
+        for item in iface.get("addr_info", []):
+            if item.get("family") == "inet":
+                wan_network = ipaddress.ip_interface(f'{item["local"]}/{item["prefixlen"]}').network
+                if lan_network.overlaps(wan_network):
+                    raise DataPlaneError(f"LAN subnet {lan_network} overlaps WAN subnet {wan_network}.")
     route = json.loads(_run(["ip", "-j", "route", "get", "1.1.1.1"]))
     if not route or route[0].get("dev") != config["wan_interface"]:
         raise DataPlaneError(
