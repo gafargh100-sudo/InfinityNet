@@ -170,11 +170,12 @@ def configure(args) -> int:
     try:
         network = ipaddress.ip_network(args.lan_cidr, strict=True)
         address = ipaddress.ip_interface(args.lan_address)
-        dns = [str(ipaddress.IPv4Address(item)) for item in args.upstream_dns]
+        dns = [str(ipaddress.IPv4Address(item)) for item in
+               (args.upstream_dns if args.upstream_dns else ["1.1.1.1", "9.9.9.9"])]
     except ValueError as exc:
         raise DataPlaneError(f"Invalid IPv4 network/address/DNS value: {exc}") from None
     config = _load_config_from_values(lan, wan, address, network, dns)
-    if CONFIG_PATH.exists() or DNS_CONFIG.exists() or SYSCTL_CONFIG.exists():
+    if any(path.exists() for path in (CONFIG_PATH, DNS_CONFIG, SYSCTL_CONFIG, STATE_PATH)):
         raise DataPlaneError("Existing InfinityNet gateway config detected; refusing to overwrite it.")
     if not Path("/etc/dnsmasq.conf").is_file() or shutil.which("dnsmasq") is None:
         raise DataPlaneError("Install dnsmasq and its /etc/dnsmasq.conf before configuring DNS.")
@@ -188,6 +189,10 @@ def configure(args) -> int:
         raise DataPlaneError("A systemd-based Linux gateway is required for managed DNS service startup.")
     # Refuse to take over an existing default-route or network-manager setup.
     _preflight(config)
+    original_forwarding = Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()
+    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    STATE_DIR.chmod(0o700)
+    _write_private(STATE_PATH, json.dumps({"original_ip_forward": original_forwarding}, indent=2) + "\n")
     CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     CONFIG_DIR.chmod(0o700)
     _write_private(CONFIG_PATH, json.dumps(config, indent=2) + "\n")
@@ -262,16 +267,12 @@ def apply(args) -> int:
     if not DNS_CONFIG.is_file() or not SYSCTL_CONFIG.is_file():
         raise DataPlaneError("DNS/sysctl configuration is missing; run dataplane configure first.")
     _run(["systemctl", "is-active", "--quiet", "dnsmasq"])
+    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not STATE_PATH.exists():
+        original = Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()
+        _write_private(STATE_PATH, json.dumps({"original_ip_forward": original}, indent=2) + "\n")
     _apply_nft(config)
     _run(["sysctl", "-w", "net.ipv4.ip_forward=1"])
-    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps({
-        "lan_interface": config["lan_interface"],
-        "wan_interface": config["wan_interface"],
-        "lan_cidr": config["lan_cidr"],
-        "default_route": preflight["default_route"],
-        "forwarding": True,
-    }, indent=2) + "\n")
     print(json.dumps({"active": True, "forwarding": True, "nat": True,
                       "dnsmasq": "active", "route": preflight["default_route"]}, indent=2))
     return 0
@@ -312,28 +313,28 @@ def status(args) -> int:
 def stop(args) -> int:
     _require_linux_root()
     _load_config(args.config_file)
-    errors = []
-    for command in (["nft", "delete", "table", "inet", TABLE],
-                    ["systemctl", "stop", "dnsmasq"]):
-        result = subprocess.run(command, text=True, capture_output=True)
-        if result.returncode and not (command[0] == "nft" and "No such file" in result.stderr):
-            errors.append(result.stderr.strip() or "command failed")
-    _run(["sysctl", "-w", "net.ipv4.ip_forward=0"])
-    try:
-        SYSCTL_CONFIG.unlink()
-    except FileNotFoundError:
-        pass
-    try:
-        DNS_CONFIG.unlink()
-    except FileNotFoundError:
-        pass
+    result = subprocess.run(["nft", "delete", "table", "inet", TABLE],
+                            text=True, capture_output=True)
+    if result.returncode and "No such file" not in result.stderr:
+        raise DataPlaneError(result.stderr.strip() or "nft table removal failed")
+    original = "0"
+    if STATE_PATH.exists():
+        state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        original = state.get("original_ip_forward", "0")
+    if original not in ("0", "1"):
+        raise DataPlaneError("Saved original IP forwarding state is invalid; leaving it unchanged.")
+    _run(["sysctl", "-w", f"net.ipv4.ip_forward={original}"])
+    for path in (SYSCTL_CONFIG, DNS_CONFIG, CONFIG_PATH):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    _run(["systemctl", "restart", "dnsmasq"])
     try:
         STATE_PATH.unlink()
     except FileNotFoundError:
         pass
-    if errors:
-        raise DataPlaneError("; ".join(errors))
-    print("InfinityNet forwarding/NAT rules removed, DNS service stopped, IPv4 forwarding disabled.")
+    print("InfinityNet rules removed and original IP forwarding state restored.")
     return 0
 
 
@@ -346,7 +347,8 @@ def main(argv=None) -> int:
     setup.add_argument("--wan-interface", required=True)
     setup.add_argument("--lan-address", required=True, help="Gateway LAN address, e.g. 192.168.50.1/24")
     setup.add_argument("--lan-cidr", required=True, help="Client LAN subnet, e.g. 192.168.50.0/24")
-    setup.add_argument("--upstream-dns", action="append", default=["1.1.1.1", "9.9.9.9"])
+    setup.add_argument("--upstream-dns", action="append", default=None,
+                       help="upstream IPv4 DNS resolver; repeat as needed (default: 1.1.1.1 and 9.9.9.9)")
     setup.add_argument("--confirm-dedicated-gateway", action="store_true")
     apply_cmd = sub.add_parser("apply", help="apply the saved forwarding/NAT rules")
     apply_cmd.add_argument("--config-file", default=str(CONFIG_PATH))
