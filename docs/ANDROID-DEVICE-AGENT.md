@@ -66,3 +66,50 @@ The current pilot server is bound to `127.0.0.1:8080`. The boot launcher starts 
 ### Controlled network interruption test
 
 Perform this only after the backend is reachable. First record a fresh accepted check-in in the backend heartbeat view. Then turn Airplane mode on for about 30 seconds (or disconnect Wi-Fi/mobile data), and watch the agent log for a temporary connection failure and retry delay. Turn Airplane mode off and restore the same network. Within the retry window, the log should show another accepted check-in and the backend heartbeat should become online again. Do not revoke the device or rotate its credential during this test. A local loopback server is not affected by Airplane mode, so this interruption test requires the agent to target a reachable remote HTTPS backend; with the present localhost pilot, it cannot validate radio-network loss and only validates process retry when the local backend is stopped/restarted.
+
+
+## Fully automatic local startup (backend + agent)
+
+For the single-phone local pilot, use the combined Termux:Boot launcher. It starts Gunicorn on loopback first, waits for `/api/health`, then starts the Samsung agent. The SQLite database remains at `~/infinitynet-data/infinitynet.sqlite3`.
+
+Create the private backend environment file. This prompts for the administrator password twice, stores only a Werkzeug password hash, and writes a mode-0600 file under the mode-0700 config directory:
+
+```sh
+cd ~/InfinityNet
+python scripts/android/configure-local-backend.py
+```
+
+Configure the device token (this rotates the existing node's credential and saves it locally; it does not print it):
+
+```sh
+python scripts/android/configure-agent-token.py
+```
+
+For this local-only setup, accept `http://127.0.0.1:8080` as the agent server URL. Then install the combined boot hook:
+
+```sh
+bash scripts/android/install-termux-boot.sh
+```
+
+The installed hook is `~/.termux/boot/10-infinitynet-stack`. It starts the backend and agent after Android boot. The backend listens only on `127.0.0.1`; it is not exposed to the LAN or internet. Do not change this bind address for public access; public deployment needs a separate HTTPS deployment with appropriate controls.
+
+To test the launcher before rebooting, stop the manually running Gunicorn and agent processes first (Ctrl+C in their foreground sessions), then run:
+
+```sh
+bash scripts/android/termux-boot-stack.sh
+sleep 5
+curl -fsS http://127.0.0.1:8080/api/health
+tail -n 20 ~/.config/infinitynet/agent.log
+```
+
+After a successful manual launch test, reboot Android. On restart, Termux:Boot invokes the same hook. Check:
+
+```sh
+cat ~/.config/infinitynet/backend.pid
+cat ~/.config/infinitynet/agent.pid
+curl -fsS http://127.0.0.1:8080/api/health
+tail -n 30 ~/.config/infinitynet/agent.log
+tail -n 30 ~/infinitynet-logs/backend.log
+```
+
+Keep Termux, Termux:Boot and Termux:API battery usage unrestricted. The hook is best-effort: Android force-stop, OEM task killers, missing storage access, or uninstalling Termux can prevent startup. A local backend and agent on the same phone are useful for boot/retry testing but do not establish an externally reachable network service.
