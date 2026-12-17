@@ -29,13 +29,10 @@ Use an existing router and an authorized internet connection. Validate:
 - secure router administration
 - coverage and throughput
 
-## Stage 3 — Managed gateway
-Move routing to supported gateway hardware, preferably OpenWrt-compatible equipment. Add services only after basic routing and security are stable:
-- DHCP and DNS
-- firewall and network segmentation
-- authenticated access (for example, RADIUS where appropriate)
-- bandwidth policies and usage accounting
-- monitoring and backups
+## Stage 3 — Managed gateway data plane
+The first Linux gateway data plane now implements IPv4 forwarding, a dedicated nftables LAN/WAN forwarding policy, source NAT and dnsmasq DNS forwarding on a dedicated Debian/Ubuntu-style Linux gateway. It validates the existing WAN route and LAN interface address and has a systemd unit for reapplication at boot. It does not yet configure the LAN address, WAN uplink, Wi-Fi, DHCP, IPv6, customer authentication or usage accounting.
+
+See [Linux gateway data plane](LINUX-GATEWAY-DATAPLANE.md). Prove the data plane using a separate client and the [real connectivity experiment](CONNECTIVITY-PROOF.md) before extending the feature set.
 
 ## Stage 4 — Multi-user service
 A production service needs a documented upstream contract, support process, privacy controls, abuse handling, capacity planning, and all applicable Nigerian regulatory approvals.
