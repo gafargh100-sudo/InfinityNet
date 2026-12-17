@@ -10,12 +10,12 @@ INFINITY NET does not generate internet access, provide free data, bypass carrie
 ## Current stage
 The project includes:
 - Read-only Android/Linux network diagnostics.
-- A native Python command engine.
-- A minimal Android first-node agent with explicit, limited telemetry.
+- A native Python command engine and Android first-node agent.
+- A separate physical gateway enrollment and heartbeat client.
 - A Flask/SQLite management API with authenticated enrollment and check-ins.
-- Device credential rotation/revocation and server-received heartbeat monitoring.
+- Device and gateway credential protection, revocation and heartbeat monitoring.
 - A production WSGI entry point and non-root Docker image.
-- A GitHub Actions workflow for tests and container builds.
+- GitHub Actions for Python tests and container builds.
 
 ## Run on Android with Termux
 
@@ -30,6 +30,17 @@ python -m infinitynet agent status
 ```
 
 See [Android first-node agent guide](docs/ANDROID-DEVICE-AGENT.md).
+
+## Physical gateway agent
+
+The gateway agent exchanges a one-time enrollment token for a separate gateway credential, stores it locally with owner-only permissions and sends authenticated, allowlisted heartbeats:
+
+```sh
+python -m infinitynet gateway-agent status
+python -m infinitynet gateway-agent run --interval-seconds 60
+```
+
+See the [physical gateway agent guide](docs/GATEWAY-AGENT.md) for secure enrollment, HTTPS requirements and operations. The agent is read-only and does not configure router networking or enforce traffic policies.
 
 ## Backend deployment
 
