@@ -46,3 +46,27 @@ Before implementing writes:
 ## Future integration milestone
 
 After a real lab router is available, verify model/firmware identity and expand read-only telemetry with hardware-backed tests. Only then design a narrowly scoped configuration adapter with a dry-run diff, explicit approval, backup, apply, health verification and rollback. Keep read-only status as the default.
+
+
+## Gateway enrollment and heartbeat API
+
+The backend now has a separate gateway lifecycle, registered by `backend.wsgi`:
+
+1. An authenticated administrator creates an enrollment:
+   `POST /api/gateways` with `{"label":"Lab gateway"}`.
+   The response contains a gateway ID and a one-time enrollment token. The default expiry is 30 minutes; configure `INFINITYNET_GATEWAY_ENROLLMENT_TTL_MINUTES` (bounded to 5–1440 minutes).
+2. The physical gateway exchanges that token once at
+   `POST /api/gateways/enroll`, sending its gateway ID and optional version/platform/firmware strings. The enrollment hash is erased and a new high-entropy gateway bearer token is returned once. Only its SHA-256 digest is stored.
+3. The gateway sends authenticated reports to
+   `POST /api/gateway/heartbeat` using `Authorization: Bearer <gateway-token>`.
+   Accepted fields are limited to agent version, platform, firmware, uptime seconds and up to 16 interface names. Heartbeats are rate-limited (default 60/minute; configurable with `INFINITYNET_GATEWAY_CHECKINS_PER_MINUTE`).
+4. Administrators inspect `GET /api/gateways` and revoke credentials with
+   `POST /api/gateways/<gateway_id>/revoke`.
+
+The default online threshold is 180 seconds; configure
+`INFINITYNET_GATEWAY_HEARTBEAT_TIMEOUT_SECONDS` (bounded to 30–86400 seconds).
+Enrollment creation, activation and revocation are audit logged. The gateway heartbeat API is separate from Android device check-in.
+
+**Deployment security:** use HTTPS with a trusted certificate for any gateway connecting over a network. Do not expose the current phone loopback-only development service to the public internet. Keep enrollment and gateway tokens out of source control, logs and chat; the activation token must be provisioned directly to the gateway using a protected local workflow.
+
+**Operational boundary:** an online gateway means it has recently authenticated to the control plane. It does not prove WAN health, client connectivity, packet forwarding, firewall configuration or bandwidth enforcement. No router configuration commands are exposed by these endpoints.
