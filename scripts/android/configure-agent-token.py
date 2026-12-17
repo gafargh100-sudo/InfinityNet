@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -29,6 +30,11 @@ def main():
     base = input("INFINITY NET server URL [http://127.0.0.1:8080]: ").strip()
     if not base:
         base = "http://127.0.0.1:8080"
+    parsed = urlsplit(base)
+    if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Enter a clean absolute server URL without credentials, query or fragment.")
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1", "localhost")):
+        raise ValueError("Remote servers must use HTTPS; HTTP is allowed only for localhost.")
     password = getpass.getpass("INFINITY NET admin password: ")
     login = post(base, "/api/login", {"username": "admin", "password": password})
     rotated = post(base, f"/api/devices/{DEVICE_ID}/rotate-token", {}, login["token"])
