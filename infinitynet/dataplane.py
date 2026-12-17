@@ -123,6 +123,11 @@ def _preflight(config: dict) -> dict:
                 wan_network = ipaddress.ip_interface(f'{item["local"]}/{item["prefixlen"]}').network
                 if lan_network.overlaps(wan_network):
                     raise DataPlaneError(f"LAN subnet {lan_network} overlaps WAN subnet {wan_network}.")
+    defaults = json.loads(_run(["ip", "-j", "route", "show", "default"]))
+    if not any(item.get("dev") == config["wan_interface"] for item in defaults):
+        raise DataPlaneError(
+            "No IPv4 default route uses the declared WAN interface; InfinityNet will not change routing."
+        )
     route = json.loads(_run(["ip", "-j", "route", "get", "1.1.1.1"]))
     if not route or route[0].get("dev") != config["wan_interface"]:
         raise DataPlaneError(
