@@ -2,6 +2,7 @@
 """Real, two-sided Linux gateway connectivity proof. No mocks or heartbeat checks."""
 import argparse
 import ipaddress
+import http.client
 import json
 import os
 import re
@@ -241,10 +242,37 @@ def configured_dns_servers():
     return servers
 
 
+class IPv4HTTPSConnection(http.client.HTTPSConnection):
+    """Force the probe onto IPv4, which is the address family observed by nft."""
+
+    def connect(self):
+        address = socket.getaddrinfo(self.host, self.port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+        raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw.settimeout(self.timeout)
+        if self.source_address:
+            raw.bind(self.source_address)
+        raw.connect(address)
+        context = self._context or __import__("ssl").create_default_context()
+        self.sock = context.wrap_socket(raw, server_hostname=self.host)
+
+
+class IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(
+            IPv4HTTPSConnection,
+            request,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
+
+
 def direct_https(url, timeout):
-    # Ignore HTTP(S)_PROXY environment variables: the probe must originate
-    # from this client and traverse its configured default route directly.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # Ignore HTTP(S)_PROXY environment variables and force IPv4: the probe
+    # must originate from this client and match the gateway's IPv4 counters.
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        IPv4HTTPSHandler(),
+    )
     request = urllib.request.Request(url, headers={"User-Agent": "InfinityNet-Connectivity-Proof/1.0"})
     with opener.open(request, timeout=timeout) as response:
         body = response.read(65536).decode("utf-8", "replace")
