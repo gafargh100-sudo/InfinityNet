@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, gateway-security-tests]
+    branches: [main, gateway-security-tests, physical-gateway-agent]
   pull_request:
     branches: [main]
 
