@@ -209,7 +209,7 @@ def configure(args) -> int:
     ] + [f"server={server}" for server in dns]
     try:
         _write_private(DNS_CONFIG, "\n".join(dns_lines) + "\n", 0o644)
-        service_content = "\\n".join([
+        service_content = "\n".join([
             "[Unit]",
             "Description=INFINITY NET Linux gateway data plane",
             "Wants=network-online.target",
@@ -286,7 +286,7 @@ def apply(args) -> int:
     _require_linux_root()
     config = _load_config(args.config_file)
     preflight = _preflight(config)
-    if not DNS_CONFIG.is_file() or not SYSCTL_CONFIG.is_file():
+    if not DNS_CONFIG.is_file():
         raise DataPlaneError("DNS/sysctl configuration is missing; run dataplane configure first.")
     _run(["systemctl", "is-active", "--quiet", "dnsmasq"])
     STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -318,6 +318,8 @@ def status(args) -> int:
     if shutil.which("systemctl"):
         check = subprocess.run(["systemctl", "is-active", "--quiet", "dnsmasq"])
         result["dnsmasq"] = check.returncode == 0
+        dp_check = subprocess.run(["systemctl", "is-active", "--quiet", "infinitynet-dataplane.service"])
+        result["service"] = dp_check.returncode == 0
     if shutil.which("nft"):
         check = subprocess.run(["nft", "list", "table", "inet", TABLE],
                                text=True, capture_output=True)
@@ -329,7 +331,9 @@ def status(args) -> int:
         except Exception as exc:
             result["default_route"] = str(exc)
     print(json.dumps(result, indent=2))
-    return 0 if result["forwarding"] is True and result["dnsmasq"] is True and result["nft_table"] is True else 1
+    route_ok = isinstance(result["default_route"], dict) and result["default_route"].get("dev") == config["wan_interface"]
+    result["wan_route_matches_config"] = route_ok
+    return 0 if result["forwarding"] is True and result["dnsmasq"] is True and result["nft_table"] is True and result.get("service") is True and route_ok else 1
 
 
 def cleanup(args) -> int:
@@ -338,17 +342,18 @@ def cleanup(args) -> int:
                             text=True, capture_output=True)
     if result.returncode and "No such file" not in result.stderr:
         raise DataPlaneError(result.stderr.strip() or "nft table removal failed")
-    original = "0"
+    original = None
     if STATE_PATH.exists():
         state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        original = state.get("original_ip_forward", "0")
-    if original not in ("0", "1"):
-        raise DataPlaneError("Saved original IP forwarding state is invalid; leaving it unchanged.")
-    _run(["sysctl", "-w", f"net.ipv4.ip_forward={original}"])
-    try:
-        STATE_PATH.unlink()
-    except FileNotFoundError:
-        pass
+        original = state.get("original_ip_forward")
+    if original is not None:
+        if original not in ("0", "1"):
+            raise DataPlaneError("Saved original IP forwarding state is invalid; leaving it unchanged.")
+        _run(["sysctl", "-w", f"net.ipv4.ip_forward={original}"])
+        try:
+            STATE_PATH.unlink()
+        except FileNotFoundError:
+            pass
     return 0
 
 
@@ -356,6 +361,7 @@ def stop(args) -> int:
     _require_linux_root()
     _load_config(args.config_file)
     _run(["systemctl", "disable", "--now", "infinitynet-dataplane.service"])
+    cleanup(args)
     for path in (DNS_CONFIG, SERVICE_FILE, CONFIG_PATH):
         try:
             path.unlink()
