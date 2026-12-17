@@ -124,6 +124,7 @@ def gateway_verify(args):
     require_linux_root()
     before = json.loads(Path(args.before).read_text())
     after = json.loads(Path(args.after).read_text())
+    client_report = json.loads(Path(args.client_report).read_text())
     failures = []
     checks = {}
 
@@ -132,6 +133,27 @@ def gateway_verify(args):
         if not passed:
             failures.append(name)
 
+    same_topology = all(
+        before.get(key) == after.get(key)
+        for key in ("lan_interface", "wan_interface", "client_ip")
+    )
+    check("matching_gateway_snapshots", same_topology, {
+        "before": {key: before.get(key) for key in ("lan_interface", "wan_interface", "client_ip")},
+        "after": {key: after.get(key) for key in ("lan_interface", "wan_interface", "client_ip")}
+    })
+    client_time = datetime.fromisoformat(client_report["tested_at"])
+    before_time = datetime.fromisoformat(before["captured_at"])
+    after_time = datetime.fromisoformat(after["captured_at"])
+    in_window = before_time <= client_time <= after_time
+    check("client_report_matches_window", client_report.get("passed") is True
+          and client_report.get("client_ip") == after.get("client_ip") and in_window, {
+              "client_passed": client_report.get("passed"),
+              "client_ip": client_report.get("client_ip"),
+              "gateway_client_ip": after.get("client_ip"),
+              "baseline": before["captured_at"],
+              "client_probe": client_report["tested_at"],
+              "final": after["captured_at"]
+          })
     check("gateway_wan_route", after["default_route"].get("dev") == after["wan_interface"],
           {"route": after["default_route"], "expected_interface": after["wan_interface"]})
     check("client_route_via_lan", after["client_route"].get("dev") == after["lan_interface"],
@@ -200,7 +222,8 @@ def dns_query(server, hostname, timeout):
     family = socket.AF_INET6 if ":" in server else socket.AF_INET
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)
-        sock.sendto(packet, (server, 53))
+        destination = (server, 53, 0, 0) if family == socket.AF_INET6 else (server, 53)
+        sock.sendto(packet, destination)
         response, _ = sock.recvfrom(4096)
     parsed = parse_dns_response(response, transaction_id)
     return {"server": server, "hostname": hostname, **parsed}
@@ -361,6 +384,7 @@ def build_parser():
     verify = commands.add_parser("gateway-verify", help="compare snapshots after the client probe")
     verify.add_argument("--before", required=True)
     verify.add_argument("--after", required=True)
+    verify.add_argument("--client-report", required=True)
     verify.add_argument("--output", required=True)
     verify.set_defaults(func=gateway_verify)
 
