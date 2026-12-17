@@ -8,13 +8,15 @@ import platform
 import re
 import ssl
 import sys
+import random
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 
-AGENT_VERSION = "0.1.0"
+AGENT_VERSION = "0.2.0"
 MAX_RESPONSE_BYTES = 16384
 
 
@@ -126,9 +128,46 @@ def checkin(server: str, token: str, device_id: str, snapshot: dict) -> dict:
             return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read(2048).decode("utf-8", "replace")
-        raise RuntimeError(f"Check-in rejected (HTTP {exc.code}): {detail}") from None
+        retryable = exc.code in (408, 425, 429) or 500 <= exc.code <= 599
+        raise CheckinError(f"Check-in rejected (HTTP {exc.code}): {detail}", retryable) from None
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Cannot reach INFINITY NET server: {exc.reason}") from None
+        raise RuntimeError(f"Cannot reach INFINITY NET servclass CheckinError(RuntimeError):
+    def __init__(self, message, retryable):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+def run_periodic(server, token, device_id, interval=60, retry_base=5,
+                 max_backoff=300, stop_event=None, wait_fn=None,
+                 random_fn=None, report=print):
+    if not 15 <= interval <= 86400 or retry_base < 1 or max_backoff < retry_base:
+        raise ValueError("Invalid interval or retry backoff bounds.")
+    stop_event = stop_event or threading.Event()
+    wait_fn = wait_fn or stop_event.wait
+    random_fn = random_fn or random.random
+    snapshot = collect_snapshot()
+    failures = 0
+    while not stop_event.is_set():
+        try:
+            result = checkin(server, token, device_id, snapshot)
+            failures = 0
+            report("Check-in accepted: " + str(result.get("checked_in_at", "timestamp unavailable")))
+            delay = interval
+        except CheckinError as exc:
+            if not exc.retryable:
+                report("Non-retryable failure; stopping: " + str(exc))
+                return 2
+            failures += 1
+            ceiling = min(max_backoff, retry_base * (2 ** min(failures - 1, 20)))
+            delay = max(1, int(ceiling * (0.8 + 0.4 * random_fn())))
+            report(f"Temporary failure ({exc}); retrying in {delay}s.")
+        if wait_fn(delay):
+            break
+    report("Agent stopped.")
+    return 0
+
+
+er: {exc.reason}") from None
 
 
 def main(argv=None) -> int:
@@ -138,6 +177,11 @@ def main(argv=None) -> int:
     sub.add_parser("status", help="show safe local device telemetry")
     send = sub.add_parser("checkin", help="send telemetry to an enrolled INFINITY NET server")
     send.add_argument("--server", required=True, help="server base URL; HTTPS required remotely")
+    loop = sub.add_parser("run", help="periodic check-ins with retry and recovery")
+    loop.add_argument("--server", required=True)
+    loop.add_argument("--interval-seconds", type=int, default=60)
+    loop.add_argument("--retry-base-seconds", type=int, default=5)
+    loop.add_argument("--max-backoff-seconds", type=int, default=300)
     args = parser.parse_args(argv)
     try:
         node_id = load_or_create_node_id()
@@ -153,9 +197,12 @@ def main(argv=None) -> int:
         token = os.environ.get("INFINITYNET_DEVICE_TOKEN", "")
         if not token:
             raise RuntimeError("Set INFINITYNET_DEVICE_TOKEN in this Termux session; never paste it into chat or commit it.")
-        result = checkin(args.server, token, node_id, snapshot)
-        print(json.dumps(result, indent=2))
-        return 0
+        if args.action == "checkin":
+            result = checkin(args.server, token, node_id, snapshot)
+            print(json.dumps(result, indent=2))
+            return 0
+        return run_periodic(args.server, token, node_id, args.interval_seconds,
+                            args.retry_base_seconds, args.max_backoff_seconds)
     except (OSError, ValueError, RuntimeError) as exc:
         print("INFINITY NET agent:", exc, file=sys.stderr)
         return 2
