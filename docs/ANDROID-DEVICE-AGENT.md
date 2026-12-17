@@ -1,8 +1,12 @@
 # Android first-node agent
 
-## Scope (v0.2.0)
+## Scope (v0.3.0)
 
-The Termux agent is read-only. It reports a random local node ID, OS/Python versions, interface names and coarse up/down state, and whether a default route appears in the local route table. It does not read or transmit browsing history, DNS queries, IP addresses, Wi-Fi passwords, contacts, location, packet contents or per-app traffic. It does not change routes, firewall rules, hotspot settings or VPN configuration.
+The Termux agent is read-only. It reports a random local node ID, OS/Python versions, interface names and coarse up/down state, whether a default route appears in the local route table, and a bounded HTTPS connectivity probe. The probe resolves the configured hostname, requests the HTTPS endpoint, records the HTTP status and elapsed time, and discards the response body after reading at most one byte. It reports the hostname but no resolved IP addresses.
+
+The default probe is Google's public connectivity-check endpoint at `https://connectivitycheck.gstatic.com/generate_204`, which normally returns HTTP 204. This sends a small request to Google and exposes the phone's public source IP to that endpoint, as any internet request does. Set `INFINITYNET_PROBE_URL` to another trusted HTTPS endpoint if preferred. The URL must not contain credentials, a query string, or a fragment. A 204 means the expected connectivity check succeeded; another HTTP response is reported as `unexpected_response`, which can indicate a captive portal or endpoint behavior. DNS failure or HTTPS failure is reported as `offline`. Latency is the elapsed time for DNS plus the HTTPS request, not a speed test.
+
+The probe does not measure bandwidth, packet loss, per-app traffic, per-client usage, or prove that this phone can route traffic for other devices. It does not read or transmit browsing history, DNS queries, IP addresses, Wi-Fi passwords, contacts, location, packet contents or per-app traffic. It does not change routes, firewall rules, hotspot settings or VPN configuration.
 
 ## One-time check-in
 
