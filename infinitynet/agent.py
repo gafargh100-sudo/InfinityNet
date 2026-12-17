@@ -5,19 +5,23 @@ import argparse
 import json
 import os
 import platform
+import random
 import re
+import socket
 import ssl
 import sys
-import random
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 
-AGENT_VERSION = "0.2.0"
+AGENT_VERSION = "0.3.0"
 MAX_RESPONSE_BYTES = 16384
+DEFAULT_PROBE_URL = "https://connectivitycheck.gstatic.com/generate_204"
+PROBE_TIMEOUT_SECONDS = 4
 
 
 def config_dir() -> Path:
@@ -90,6 +94,49 @@ def has_default_route() -> bool:
     return False
 
 
+def connectivity_probe(url: str | None = None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
+    """Read-only HTTPS reachability probe; reports no IP addresses or response body."""
+    target = url or os.environ.get("INFINITYNET_PROBE_URL", DEFAULT_PROBE_URL)
+    parsed = urllib.parse.urlsplit(target)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or
+            parsed.password or parsed.query or parsed.fragment):
+        raise ValueError("Connectivity probe URL must be HTTPS without credentials, query or fragment.")
+    started = time.monotonic()
+    result = {
+        "status": "offline",
+        "dns_resolved": False,
+        "https_reachable": False,
+        "http_status": None,
+        "latency_ms": None,
+        "probe_host": parsed.hostname[:253],
+    }
+    try:
+        socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+        result["dns_resolved"] = True
+        request = urllib.request.Request(
+            target, method="GET",
+            headers={"Accept": "*/*", "User-Agent": "INFINITY-NET-Probe/" + AGENT_VERSION},
+        )
+        with urllib.request.urlopen(request, timeout=timeout, context=ssl.create_default_context()) as response:
+            result["http_status"] = int(response.status)
+            response.read(1)  # Never retain or transmit the response body.
+        result["https_reachable"] = True
+        result["status"] = "online" if result["http_status"] == 204 else "unexpected_response"
+    except urllib.error.HTTPError as exc:
+        # An HTTP response proves DNS/TLS/HTTP reachability, but not a clean 204 check.
+        result["http_status"] = int(exc.code)
+        result["https_reachable"] = True
+        result["status"] = "unexpected_response"
+        try:
+            exc.close()
+        except OSError:
+            pass
+    except (OSError, urllib.error.URLError, TimeoutError, ssl.SSLError):
+        pass
+    result["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
+    return result
+
+
 def collect_snapshot() -> dict:
     return {
         "agent_version": AGENT_VERSION,
@@ -98,6 +145,7 @@ def collect_snapshot() -> dict:
         "python_version": platform.python_version()[:32],
         "interfaces": interface_snapshot(),
         "default_route": has_default_route(),
+        "connectivity": connectivity_probe(),
     }
 
 
@@ -175,7 +223,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="infinitynet agent", description="Read-only first-node agent")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init", help="create this phone's local node identity")
-    sub.add_parser("status", help="show safe local device telemetry")
+    sub.add_parser("status", help="show safe local device and connectivity telemetry")
     send = sub.add_parser("checkin", help="send telemetry to an enrolled INFINITY NET server")
     send.add_argument("--server", required=True, help="server base URL; HTTPS required remotely")
     loop = sub.add_parser("run", help="periodic check-ins with retry and recovery")
