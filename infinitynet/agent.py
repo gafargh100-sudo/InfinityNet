@@ -130,8 +130,12 @@ def checkin(server: str, token: str, device_id: str, snapshot: dict) -> dict:
         detail = exc.read(2048).decode("utf-8", "replace")
         retryable = exc.code in (408, 425, 429) or 500 <= exc.code <= 599
         raise CheckinError(f"Check-in rejected (HTTP {exc.code}): {detail}", retryable) from None
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Cannot reach INFINITY NET servclass CheckinError(RuntimeError):
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise CheckinError(f"Cannot reach INFINITY NET server: {reason}", True) from None
+
+
+class CheckinError(RuntimeError):
     def __init__(self, message, retryable):
         super().__init__(message)
         self.retryable = retryable
@@ -165,9 +169,6 @@ def run_periodic(server, token, device_id, interval=60, retry_base=5,
             break
     report("Agent stopped.")
     return 0
-
-
-er: {exc.reason}") from None
 
 
 def main(argv=None) -> int:
