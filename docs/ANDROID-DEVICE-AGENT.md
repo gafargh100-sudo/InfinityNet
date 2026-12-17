@@ -1,54 +1,27 @@
 # Android first-node agent
 
-## Scope (v0.1.0)
+## Scope (v0.2.0)
 
-The Termux agent is a small, read-only Python process. It reports only:
-- a random local node ID (not an IMEI, phone number, MAC address or advertising ID)
-- operating-system family/release and Python version
-- network interface names and coarse up/down state
-- whether a default route appears in the local route table
+The Termux agent is read-only. It reports a random local node ID, OS/Python versions, interface names and coarse up/down state, and whether a default route appears in the local route table. It does not read or transmit browsing history, DNS queries, IP addresses, Wi-Fi passwords, contacts, location, packet contents or per-app traffic. It does not change routes, firewall rules, hotspot settings or VPN configuration.
 
-The agent does not read or transmit browsing history, DNS queries, IP addresses, Wi-Fi passwords, contacts, location, packet contents or per-app traffic. The existing backend separately records the source IP of each check-in as `last_ip`; for a remote server this is the public source address visible to that server. It does not change routes, firewall rules, hotspot settings or VPN configuration. It is not a background daemon and sends nothing until the operator runs `checkin`.
+## One-time check-in
 
-## Install and inspect in Termux
+Use trusted HTTPS remotely; HTTP is permitted only for loopback development. Set the one-time device credential in the current Termux session as `INFINITYNET_DEVICE_TOKEN`. Never commit it or paste it into chat. The agent does not persist the credential.
+
+## Automatic periodic check-ins
+
+Start the backend, then in a separate Termux session:
 
 ```sh
 cd ~/InfinityNet
-git pull origin main
-python -m infinitynet agent init
-python -m infinitynet agent status
+export INFINITYNET_DEVICE_TOKEN='YOUR_DEVICE_TOKEN'
+python -m infinitynet agent run --server http://127.0.0.1:8080 --interval-seconds 60
 ```
 
-The identity is stored in `$HOME/.config/infinitynet/node.json` with restrictive permissions where supported. Back it up privately if you want to preserve this node identity. Do not publish that file.
+The process checks in immediately and then every 60 seconds after a successful check-in. Temporary network errors and HTTP 408/425/429/5xx responses trigger exponential retry (5, 10, 20, 40... seconds), capped at 300 seconds by default, with 20% jitter. Success resets the retry delay. Authentication and other non-retryable HTTP errors stop the loop. Ctrl+C stops it.
 
-## Enrolment
+Options: `--interval-seconds` (15-86400, default 60), `--retry-base-seconds` (default 5), and `--max-backoff-seconds` (default 300).
 
-An administrator must first create a device using the existing authenticated API:
-- `POST /api/devices`
-- `device_id`: copy the exact ID printed by `agent init`
-- `label`: e.g. `First Android node`
+## Android lifecycle and limitations
 
-The API returns a one-time `device_token`. Store it securely. The agent deliberately does not persist this secret.
-
-## Send a check-in
-
-Use a trusted HTTPS deployment of the backend. In Termux, set the token only in the current shell session:
-
-```sh
-export INFINITYNET_DEVICE_TOKEN='PASTE_THE_ONE_TIME_TOKEN_HERE'
-python -m infinitynet agent checkin --server https://YOUR-INFINITY-NET-HOST
-unset INFINITYNET_DEVICE_TOKEN
-```
-
-Do not send the token in chat, screenshots, GitHub issues, shell history, or source files. The agent verifies TLS certificates using Python's default trust store. Remote plain HTTP is rejected; HTTP is permitted only for loopback development.
-
-## Server visibility
-
-Authenticated administrators can inspect the latest report at:
-`GET /api/devices/<device_id>/report`.
-
-Reports are device-reported telemetry, not independently verified network measurements. The backend's existing check-in rate limit applies.
-
-## Limitations
-
-This first version does not run continuously, survive reboot, enforce network policies, route traffic, provide internet service, or turn the phone into an ISP. Android's app sandbox does not grant ordinary Termux processes control over system-wide routing or firewall policy. A later always-on service would need explicit Android lifecycle design and user-visible consent.
+The process runs only while Termux remains alive. Android may suspend or terminate it; this version does not start at boot or guarantee background execution. A successful heartbeat proves an authenticated check-in reached the backend, not internet quality or gateway enforcement. Remote operation requires a deployed HTTPS backend. This agent does not enforce network policies, route traffic, provide internet service, or turn the phone into an ISP.
