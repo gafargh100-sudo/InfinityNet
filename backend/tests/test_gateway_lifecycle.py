@@ -8,6 +8,9 @@ from werkzeug.security import generate_password_hash
 from backend.app import app, init_db, db, token_digest
 from backend.gateway import register_gateway
 
+# Register routes during test discovery, before Flask handles its first request.
+register_gateway(app)
+
 
 class GatewayLifecycleTests(unittest.TestCase):
     def setUp(self):
@@ -17,7 +20,6 @@ class GatewayLifecycleTests(unittest.TestCase):
             ADMIN_USERNAME="gateway-admin",
             ADMIN_PASSWORD_HASH=generate_password_hash("gateway-test-password"))
         init_db()
-        register_gateway(app)
         self.client = app.test_client()
         login = self.client.post("/api/login", json={
             "username": "gateway-admin", "password": "gateway-test-password"})
