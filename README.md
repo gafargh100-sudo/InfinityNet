@@ -42,9 +42,15 @@ python -m infinitynet gateway-agent run --interval-seconds 60
 
 See the [physical gateway agent guide](docs/GATEWAY-AGENT.md) for secure enrollment, HTTPS requirements and operations. The agent is read-only and does not configure router networking or enforce traffic policies.
 
+## Linux gateway data plane
+
+The first Linux data-plane implementation configures IPv4 forwarding, a default-drop LAN/WAN nftables policy, source NAT, DNS forwarding through dnsmasq and a systemd service. It targets a dedicated Debian/Ubuntu-style Linux gateway; it is not a Termux/Android feature and does not configure Wi-Fi, DHCP or the WAN uplink.
+
+See [Linux gateway data plane](docs/LINUX-GATEWAY-DATAPLANE.md) for requirements, deployment and rollback.
+
 ## Real connectivity proof
 
-The repository now includes a two-sided Linux gateway/client experiment for real data-plane verification: packet forwarding counters, route selection, direct DNS, TLS-verified HTTPS, and expected public upstream ASN. It is intentionally separate from heartbeat monitoring.
+The repository includes a two-sided Linux gateway/client experiment for real data-plane verification: packet forwarding counters, route selection, direct DNS, TLS-verified HTTPS, and expected public upstream ASN. It is intentionally separate from heartbeat monitoring. Run it against the configured data plane; unit tests do not count as live proof.
 
 See [Real connectivity proof experiment](docs/CONNECTIVITY-PROOF.md) for the physical lab procedure and strict pass criteria. The harness does not configure forwarding or NAT, and CI/unit tests do not count as proof of live internet connectivity. **InfinityNet is not yet verified as an independent internet provider.**
 

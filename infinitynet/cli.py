@@ -18,6 +18,8 @@ def build_parser():
     agent.add_argument("agent_args", nargs=argparse.REMAINDER)
     gateway = commands.add_parser("gateway-agent", help="enroll and monitor a physical gateway")
     gateway.add_argument("gateway_args", nargs=argparse.REMAINDER)
+    dataplane = commands.add_parser("dataplane", help="configure a Linux gateway forwarding, NAT and DNS data plane")
+    dataplane.add_argument("dataplane_args", nargs=argparse.REMAINDER)
     commands.add_parser("help", help="show command help")
     return parser
 
@@ -34,13 +36,16 @@ def main(argv=None):
     if args.command == "gateway-agent":
         from infinitynet.gateway_agent import main as gateway_agent_main
         return gateway_agent_main(args.gateway_args)
+    if args.command == "dataplane":
+        from infinitynet.dataplane import main as dataplane_main
+        return dataplane_main(args.dataplane_args)
     if args.command == "status":
         print("INFINITY NET", __version__)
         print("Platform:", platform.platform())
         print("Python:", platform.python_version())
         print("Project root:", ROOT)
         print("Command engine: native Python; no Mozilla tools required")
-        print("Gateway enforcement: not available through this CLI")
+        print("Linux gateway data plane: available; requires dedicated Linux gateway configuration")
         return 0
     if args.command == "netcheck":
         diagnostic = ROOT / "scripts" / "netcheck.py"
