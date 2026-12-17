@@ -42,6 +42,12 @@ python -m infinitynet gateway-agent run --interval-seconds 60
 
 See the [physical gateway agent guide](docs/GATEWAY-AGENT.md) for secure enrollment, HTTPS requirements and operations. The agent is read-only and does not configure router networking or enforce traffic policies.
 
+## Real connectivity proof
+
+The repository now includes a two-sided Linux gateway/client experiment for real data-plane verification: packet forwarding counters, route selection, direct DNS, TLS-verified HTTPS, and expected public upstream ASN. It is intentionally separate from heartbeat monitoring.
+
+See [Real connectivity proof experiment](docs/CONNECTIVITY-PROOF.md) for the physical lab procedure and strict pass criteria. The harness does not configure forwarding or NAT, and CI/unit tests do not count as proof of live internet connectivity. **InfinityNet is not yet verified as an independent internet provider.**
+
 ## Backend deployment
 
 See [backend setup](backend/README.md) and the [production deployment guide](docs/DEPLOYMENT.md). GitHub Actions tests and builds the image; it does not deploy a public service. Production requires a hosting target, persistent storage, HTTPS termination, and protected environment secrets.
