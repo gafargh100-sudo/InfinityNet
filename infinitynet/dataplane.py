@@ -209,7 +209,26 @@ def configure(args) -> int:
     ] + [f"server={server}" for server in dns]
     try:
         _write_private(DNS_CONFIG, "\n".join(dns_lines) + "\n", 0o644)
-        _write_private(SERVICE_FILE, "[Unit]\\nDescription=INFINITY NET Linux gateway data plane\\nWants=network-online.target\\nAfter=network-online.target dnsmasq.service\\nRequires=dnsmasq.service\\n\\n[Service]\\nType=oneshot\\nRemainAfterExit=yes\\nWorkingDirectory=${Path(__file__).resolve().parent.parent}\\nEnvironment=PYTHONPATH=${Path(__file__).resolve().parent.parent}\\nExecStart=${sys.executable} -m infinitynet dataplane apply --config-file ${CONFIG_PATH}\\nExecStop=${sys.executable} -m infinitynet dataplane cleanup --config-file ${CONFIG_PATH}\\n\\n[Install]\\nWantedBy=multi-user.target\\n", 0o644)
+        service_content = "\\n".join([
+            "[Unit]",
+            "Description=INFINITY NET Linux gateway data plane",
+            "Wants=network-online.target",
+            "After=network-online.target dnsmasq.service",
+            "Requires=dnsmasq.service",
+            "",
+            "[Service]",
+            "Type=oneshot",
+            "RemainAfterExit=yes",
+            f"WorkingDirectory={Path(__file__).resolve().parent.parent}",
+            f"Environment=PYTHONPATH={Path(__file__).resolve().parent.parent}",
+            f"ExecStart={sys.executable} -m infinitynet dataplane apply --config-file {CONFIG_PATH}",
+            f"ExecStop={sys.executable} -m infinitynet dataplane cleanup --config-file {CONFIG_PATH}",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        ])
+        _write_private(SERVICE_FILE, service_content, 0o644)
         _run(["systemctl", "restart", "dnsmasq"])
         _run(["systemctl", "daemon-reload"])
         _run(["systemctl", "enable", "--now", "infinitynet-dataplane.service"])
