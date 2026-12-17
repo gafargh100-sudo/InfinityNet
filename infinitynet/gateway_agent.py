@@ -96,7 +96,7 @@ def save_credentials(server: str, gateway_id: str, gateway_token: str) -> Path:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump({"server": server.rstrip("/"), "gateway_id": gateway_id,
                        "gateway_token": gateway_token}, stream)
-            stream.write("\\n")
+            stream.write("\n")
         os.replace(temp, target)
         try:
             target.chmod(0o600)
