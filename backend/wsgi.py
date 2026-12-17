@@ -24,5 +24,7 @@ if not os.environ.get("INFINITYNET_DB"):
 init_db()
 
 from backend.lifecycle import register_lifecycle
+from backend.gateway import register_gateway
 
 register_lifecycle(app)
+register_gateway(app)
