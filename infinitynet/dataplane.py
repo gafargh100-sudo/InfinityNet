@@ -301,7 +301,7 @@ def apply(args) -> int:
     config = _load_config(args.config_file)
     preflight = _preflight(config)
     if not DNS_CONFIG.is_file():
-        raise DataPlaneError("DNS/sysctl configuration is missing; run dataplane configure first.")
+        raise DataPlaneError("InfinityNet DNS configuration is missing; run dataplane configure first.")
     _run(["systemctl", "is-active", "--quiet", "dnsmasq"])
     STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not STATE_PATH.exists():
@@ -344,9 +344,9 @@ def status(args) -> int:
             result["default_route"] = routes[0] if routes else None
         except Exception as exc:
             result["default_route"] = str(exc)
-    print(json.dumps(result, indent=2))
     route_ok = isinstance(result["default_route"], dict) and result["default_route"].get("dev") == config["wan_interface"]
     result["wan_route_matches_config"] = route_ok
+    print(json.dumps(result, indent=2))
     return 0 if result["forwarding"] is True and result["dnsmasq"] is True and result["nft_table"] is True and result.get("service") is True and route_ok else 1
 
 
