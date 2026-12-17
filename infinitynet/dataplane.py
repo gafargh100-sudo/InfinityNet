@@ -279,6 +279,8 @@ def configure(args) -> int:
 
 
 def _load_config_from_values(lan, wan, address, network, dns):
+    if lan == wan:
+        raise DataPlaneError("LAN and WAN interfaces must be different.")
     if network.version != 4 or address.version != 4 or address.ip not in network:
         raise DataPlaneError("LAN address must be inside an IPv4 LAN subnet.")
     if not 8 <= network.prefixlen <= 30 or address.network.prefixlen != network.prefixlen:
