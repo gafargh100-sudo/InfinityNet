@@ -11,6 +11,7 @@ A Flask + SQLite management API for a controlled pilot, with a production WSGI/c
 - Device credentials are shown once at enrollment.
 - Device check-ins are rate-limited per device (60 requests/minute by default; configurable with `INFINITYNET_DEVICE_CHECKINS_PER_MINUTE`).
 - Successful authenticated check-ins update a separate heartbeat record; malformed or rejected requests do not count.
+- Physical gateways have a separate one-time enrollment flow, dedicated bearer credentials, heartbeat rate limits, administrative monitoring and immediate credential revocation.
 - Router inspection is read-only. Bandwidth policies are stored and previewed only; they are not applied to a router.
 
 Do not expose Gunicorn directly to the public internet. Terminate HTTPS at a trusted reverse proxy or hosting platform, restrict the application port to that proxy, and use persistent storage with tested backups.
@@ -78,3 +79,21 @@ docker run --rm -p 8080:8080 \
 - `GET /api/audit` — recent administrative events.
 
 Heartbeat `online` means the device reached this API within the configured threshold. It does not prove general internet access, router health, Wi-Fi provisioning, or traffic enforcement. The backend observes the source IP from the incoming connection; the Android agent does not read or transmit it.
+
+## Physical gateway lifecycle
+
+Gateway lifecycle is separate from the Samsung Android device agent:
+
+1. An administrator creates an enrollment with `POST /api/gateways` and `{"label":"Lab gateway"}`. The gateway ID and one-time enrollment token are returned once.
+2. The gateway activates with `POST /api/gateways/enroll`, sending its ID and enrollment token. The server consumes the enrollment token and returns a new gateway bearer credential once; only its SHA-256 digest is retained.
+3. The gateway sends validated telemetry to `POST /api/gateway/heartbeat` with `Authorization: Bearer <gateway-token>`.
+4. Administrators inspect `GET /api/gateways` and revoke with `POST /api/gateways/<gateway_id>/revoke`.
+
+Optional gateway settings:
+- `INFINITYNET_GATEWAY_ENROLLMENT_TTL_MINUTES` (default: `30`, bounded to 5–1440)
+- `INFINITYNET_GATEWAY_CHECKINS_PER_MINUTE` (default: `60`)
+- `INFINITYNET_GATEWAY_HEARTBEAT_TIMEOUT_SECONDS` (default: `180`, bounded to 30–86400)
+
+Enrollment and permanent credentials must be provisioned over a trusted local channel and never committed or logged. Require HTTPS for remote gateway connections. An `online` heartbeat proves only that the gateway authenticated to the control plane recently; it does not prove WAN health, packet forwarding, client access, firewall state or traffic enforcement. See [router integration](../docs/ROUTER-INTEGRATION.md).
+
+Gateway lifecycle tests run with `python -m unittest discover -s tests -v` and the GitHub Actions workflow.
