@@ -234,11 +234,25 @@ def configure(args) -> int:
         _run(["systemctl", "enable", "--now", "infinitynet-dataplane.service"])
     except Exception:
         try:
+            _run(["systemctl", "disable", "--now", "infinitynet-dataplane.service"])
+        except Exception:
+            pass
+        try:
             _run(["nft", "delete", "table", "inet", TABLE])
         except Exception:
             pass
         try:
             _run(["sysctl", "-w", f"net.ipv4.ip_forward={original_forwarding}"])
+        except Exception:
+            pass
+        for path in (DNS_CONFIG, SERVICE_FILE, CONFIG_PATH, STATE_PATH):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+        try:
+            _run(["systemctl", "daemon-reload"])
+            _run(["systemctl", "restart", "dnsmasq"])
         except Exception:
             pass
         raise
