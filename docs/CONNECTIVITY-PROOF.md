@@ -83,7 +83,7 @@ sudo python3 scripts/connectivity_proof.py gateway-snapshot \
 
 sudo python3 scripts/connectivity_proof.py gateway-verify \
   --before gateway-before.json --after gateway-after.json \
-  --output gateway-verification.json
+  --client-report client-proof.json --output gateway-verification.json
 ```
 
 The gateway verification must report positive packet **and** byte deltas for both client-to-WAN and WAN-to-client forward-hook rules. Positive aggregate interface counters alone are not sufficient.
