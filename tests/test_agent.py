@@ -2,7 +2,7 @@ import os
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from infinitynet import agent
 
@@ -24,10 +24,58 @@ class AgentTests(unittest.TestCase):
         self.assertEqual((agent.config_dir() / "node.json").stat().st_mode & 0o777, 0o600)
 
     def test_snapshot_contains_only_allowlisted_fields(self):
-        snapshot = agent.collect_snapshot()
+        with patch.object(agent, "connectivity_probe", return_value={"status": "online"}):
+            snapshot = agent.collect_snapshot()
         self.assertEqual(set(snapshot), {"agent_version", "platform", "os_release",
-            "python_version", "interfaces", "default_route"})
+            "python_version", "interfaces", "default_route", "connectivity"})
         self.assertLessEqual(len(snapshot["interfaces"]), 32)
+
+    def test_probe_reports_successful_https_204_without_body(self):
+        response = MagicMock()
+        response.status = 204
+        response.__enter__.return_value = response
+        response.read.return_value = b""
+        with patch.object(agent.socket, "getaddrinfo", return_value=[("ok",)]), patch.object(
+            agent.urllib.request, "urlopen", return_value=response
+        ) as open_url:
+            result = agent.connectivity_probe("https://probe.example/204")
+        self.assertEqual(result["status"], "online")
+        self.assertTrue(result["dns_resolved"])
+        self.assertTrue(result["https_reachable"])
+        self.assertEqual(result["http_status"], 204)
+        self.assertIsInstance(result["latency_ms"], float)
+        self.assertEqual(result["probe_host"], "probe.example")
+        self.assertEqual(open_url.call_args.kwargs["timeout"], agent.PROBE_TIMEOUT_SECONDS)
+        response.read.assert_called_once_with(1)
+
+    def test_probe_reports_dns_failure_without_http_request(self):
+        with patch.object(agent.socket, "getaddrinfo", side_effect=OSError("no DNS")), patch.object(
+            agent.urllib.request, "urlopen"
+        ) as open_url:
+            result = agent.connectivity_probe("https://probe.example/204")
+        self.assertEqual(result["status"], "offline")
+        self.assertFalse(result["dns_resolved"])
+        self.assertFalse(result["https_reachable"])
+        self.assertIsNone(result["http_status"])
+        open_url.assert_not_called()
+
+    def test_probe_rejects_non_https_and_embedded_credentials(self):
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            agent.connectivity_probe("http://probe.example/check")
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            agent.connectivity_probe("https://user:pass@probe.example/check")
+
+    def test_probe_distinguishes_unexpected_http_response(self):
+        response = MagicMock()
+        response.status = 200
+        response.__enter__.return_value = response
+        with patch.object(agent.socket, "getaddrinfo", return_value=[("ok",)]), patch.object(
+            agent.urllib.request, "urlopen", return_value=response
+        ):
+            result = agent.connectivity_probe("https://probe.example/204")
+        self.assertEqual(result["status"], "unexpected_response")
+        self.assertTrue(result["https_reachable"])
+        self.assertEqual(result["http_status"], 200)
 
     def test_remote_http_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
