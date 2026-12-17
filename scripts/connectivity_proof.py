@@ -10,8 +10,8 @@ import socket
 import struct
 import subprocess
 import sys
-import time
 import urllib.request
+from urllib.parse import urlparse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -168,6 +168,30 @@ def gateway_verify(args):
     return 0 if not failures else 1
 
 
+def parse_dns_response(response, transaction_id):
+    if len(response) < 12:
+        raise RuntimeError("DNS response was shorter than its header.")
+    response_id, flags, questions, answers, _, _ = struct.unpack("!HHHHHH", response[:12])
+    if response_id != transaction_id or not (flags & 0x8000):
+        raise RuntimeError("DNS response ID/QR validation failed.")
+    if flags & 0x000F:
+        raise RuntimeError(f"DNS server returned RCODE {flags & 0x000F}.")
+    if questions < 1 or answers < 1:
+        raise RuntimeError("DNS response contained no answer records.")
+    return {"answer_records": answers, "rcode": 0}
+
+
+def normalize_asn(value):
+    return str(value).strip().upper().removeprefix("AS")
+
+
+def upstream_asn_matches(observed, expected, forbidden):
+    observed = normalize_asn(observed)
+    expected = normalize_asn(expected)
+    blocked = {normalize_asn(value) for value in forbidden}
+    return bool(observed and observed == expected and observed not in blocked)
+
+
 def dns_query(server, hostname, timeout):
     transaction_id = secrets.randbits(16)
     labels = hostname.rstrip(".").split(".")
@@ -178,16 +202,8 @@ def dns_query(server, hostname, timeout):
         sock.settimeout(timeout)
         sock.sendto(packet, (server, 53))
         response, _ = sock.recvfrom(4096)
-    if len(response) < 12:
-        raise RuntimeError("DNS response was shorter than its header.")
-    response_id, flags, questions, answers, _, _ = struct.unpack("!HHHHHH", response[:12])
-    if response_id != transaction_id or not (flags & 0x8000):
-        raise RuntimeError("DNS response ID/QR validation failed.")
-    if flags & 0x000F:
-        raise RuntimeError(f"DNS server returned RCODE {flags & 0x000F}.")
-    if questions < 1 or answers < 1:
-        raise RuntimeError("DNS response contained no answer records.")
-    return {"server": server, "hostname": hostname, "answer_records": answers, "rcode": 0}
+    parsed = parse_dns_response(response, transaction_id)
+    return {"server": server, "hostname": hostname, **parsed}
 
 
 def configured_dns_servers():
@@ -225,9 +241,18 @@ def client_probe(args):
         route = route_get(PUBLIC_TEST_IP)
         actual_gateway = route.get("gateway")
         route_ok = actual_gateway == args.expected_gateway
-        record("default_route", route_ok, {
+        source_ok = route.get("prefsrc") == args.client_ip
+        if not source_ok and route.get("dev"):
+            addresses = json.loads(run(["ip", "-j", "addr", "show", "dev", route["dev"]]))
+            source_ok = any(
+                item.get("local") == args.client_ip
+                for interface in addresses for item in interface.get("addr_info", [])
+            )
+        record("default_route", route_ok and source_ok, {
             "destination": PUBLIC_TEST_IP, "route": route,
-            "expected_gateway": args.expected_gateway
+            "expected_gateway": args.expected_gateway,
+            "expected_client_ip": args.client_ip,
+            "source_address_present": source_ok
         })
     except Exception as exc:
         route = {}
@@ -252,6 +277,24 @@ def client_probe(args):
         record("dns", False, str(exc))
 
     try:
+        destinations = {}
+        for url in (args.https_url, "https://ipinfo.io/json"):
+            host = urlparse(url).hostname
+            addresses = sorted({
+                item[4][0] for item in socket.getaddrinfo(host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)
+            })
+            routes = [route_get(address) for address in addresses]
+            destinations[host] = {
+                "addresses": addresses,
+                "routes": routes,
+                "via_expected_gateway": bool(routes) and all(item.get("gateway") == args.expected_gateway for item in routes)
+            }
+        route_passed = all(item["via_expected_gateway"] for item in destinations.values())
+        record("https_destination_routes", route_passed, destinations)
+    except Exception as exc:
+        record("https_destination_routes", False, str(exc))
+
+    try:
         https = direct_https(args.https_url, args.timeout)
         record("https_tls", https["status"] == 200, {
             "url": https["url"], "http_status": https["status"],
@@ -266,9 +309,9 @@ def client_probe(args):
         org = info.get("org", "")
         match = re.match(r"AS(\d+)", org)
         actual_asn = match.group(1) if match else None
-        expected_asn = str(args.expected_upstream_asn).upper().removeprefix("AS")
-        forbidden = {str(value).upper().removeprefix("AS") for value in args.forbidden_upstream_asn}
-        asn_ok = actual_asn == expected_asn and actual_asn not in forbidden
+        expected_asn = normalize_asn(args.expected_upstream_asn)
+        forbidden = sorted({normalize_asn(value) for value in args.forbidden_upstream_asn})
+        asn_ok = upstream_asn_matches(actual_asn, expected_asn, forbidden)
         record("upstream_independence", asn_ok, {
             "public_ip": info.get("ip"),
             "observed_asn": actual_asn,
