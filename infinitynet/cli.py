@@ -14,8 +14,10 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="show local runtime and project status")
     commands.add_parser("netcheck", help="run the existing read-only network diagnostics")
-    agent = commands.add_parser("agent", help="run the secure read-only device agent")
+    agent = commands.add_parser("agent", help="run the secure read-only Android/Linux device agent")
     agent.add_argument("agent_args", nargs=argparse.REMAINDER)
+    gateway = commands.add_parser("gateway-agent", help="enroll and monitor a physical gateway")
+    gateway.add_argument("gateway_args", nargs=argparse.REMAINDER)
     commands.add_parser("help", help="show command help")
     return parser
 
@@ -29,6 +31,9 @@ def main(argv=None):
     if args.command == "agent":
         from infinitynet.agent import main as agent_main
         return agent_main(args.agent_args)
+    if args.command == "gateway-agent":
+        from infinitynet.gateway_agent import main as gateway_agent_main
+        return gateway_agent_main(args.gateway_args)
     if args.command == "status":
         print("INFINITY NET", __version__)
         print("Platform:", platform.platform())
