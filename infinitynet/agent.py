@@ -197,10 +197,11 @@ def run_periodic(server, token, device_id, interval=60, retry_base=5,
     stop_event = stop_event or threading.Event()
     wait_fn = wait_fn or stop_event.wait
     random_fn = random_fn or random.random
-    snapshot = collect_snapshot()
     failures = 0
     while not stop_event.is_set():
         try:
+            # Refresh telemetry on every cycle; never reuse stale connectivity status.
+            snapshot = collect_snapshot()
             result = checkin(server, token, device_id, snapshot)
             failures = 0
             report("Check-in accepted: " + str(result.get("checked_in_at", "timestamp unavailable")))
