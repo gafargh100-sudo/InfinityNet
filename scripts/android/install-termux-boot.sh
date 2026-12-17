@@ -7,7 +7,7 @@ BOOT_FILE="$BOOT_DIR/10-infinitynet-agent"
 mkdir -p "$BOOT_DIR"
 cat > "$BOOT_FILE" <<EOF
 #!/data/data/com.termux/files/usr/bin/bash
-exec "$REPO_DIR/scripts/android/termux-boot-agent.sh"
+exec bash "$REPO_DIR/scripts/android/termux-boot-agent.sh"
 EOF
 chmod 700 "$BOOT_FILE"
 mkdir -p "$HOME/.config/infinitynet"
