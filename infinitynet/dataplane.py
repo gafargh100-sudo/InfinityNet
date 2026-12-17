@@ -20,9 +20,9 @@ TABLE = "infinitynet_dp"
 CONFIG_DIR = Path("/etc/infinitynet")
 CONFIG_PATH = CONFIG_DIR / "gateway.json"
 DNS_CONFIG = Path("/etc/dnsmasq.d/90-infinitynet.conf")
-SYSCTL_CONFIG = Path("/etc/sysctl.d/90-infinitynet-forwarding.conf"
-)
-STATE_PATH = Path("/run/infinitynet-dataplane.json")
+SERVICE_FILE = Path("/etc/systemd/system/infinitynet-dataplane.service")
+STATE_DIR = Path("/var/lib/infinitynet")
+STATE_PATH = STATE_DIR / "dataplane-state.json"
 TOOLS = ("ip", "nft", "sysctl", "systemctl")
 
 
@@ -175,7 +175,7 @@ def configure(args) -> int:
     except ValueError as exc:
         raise DataPlaneError(f"Invalid IPv4 network/address/DNS value: {exc}") from None
     config = _load_config_from_values(lan, wan, address, network, dns)
-    if any(path.exists() for path in (CONFIG_PATH, DNS_CONFIG, SYSCTL_CONFIG, STATE_PATH)):
+    if any(path.exists() for path in (CONFIG_PATH, DNS_CONFIG, SERVICE_FILE, STATE_PATH)):
         raise DataPlaneError("Existing InfinityNet gateway config detected; refusing to overwrite it.")
     if not Path("/etc/dnsmasq.conf").is_file() or shutil.which("dnsmasq") is None:
         raise DataPlaneError("Install dnsmasq and its /etc/dnsmasq.conf before configuring DNS.")
@@ -209,14 +209,17 @@ def configure(args) -> int:
     ] + [f"server={server}" for server in dns]
     try:
         _write_private(DNS_CONFIG, "\n".join(dns_lines) + "\n", 0o644)
-        _write_private(SYSCTL_CONFIG,
-                       "# Managed by INFINITY NET.\nnet.ipv4.ip_forward=1\n", 0o644)
+        _write_private(SERVICE_FILE, "[Unit]\\nDescription=INFINITY NET Linux gateway data plane\\nWants=network-online.target\\nAfter=network-online.target dnsmasq.service\\nRequires=dnsmasq.service\\n\\n[Service]\\nType=oneshot\\nRemainAfterExit=yes\\nWorkingDirectory=${Path(__file__).resolve().parent.parent}\\nEnvironment=PYTHONPATH=${Path(__file__).resolve().parent.parent}\\nExecStart=${sys.executable} -m infinitynet dataplane apply --config-file ${CONFIG_PATH}\\nExecStop=${sys.executable} -m infinitynet dataplane cleanup --config-file ${CONFIG_PATH}\\n\\n[Install]\\nWantedBy=multi-user.target\\n", 0o644)
         _run(["systemctl", "restart", "dnsmasq"])
-        _run(["sysctl", "-w", "net.ipv4.ip_forward=1"])
-        _apply_nft(config)
+        _run(["systemctl", "daemon-reload"])
+        _run(["systemctl", "enable", "--now", "infinitynet-dataplane.service"])
     except Exception:
         try:
-            _run(["systemctl", "stop", "dnsmasq"])
+            _run(["nft", "delete", "table", "inet", TABLE])
+        except Exception:
+            pass
+        try:
+            _run(["sysctl", "-w", f"net.ipv4.ip_forward={original_forwarding}"])
         except Exception:
             pass
         raise
@@ -310,9 +313,8 @@ def status(args) -> int:
     return 0 if result["forwarding"] is True and result["dnsmasq"] is True and result["nft_table"] is True else 1
 
 
-def stop(args) -> int:
+def cleanup(args) -> int:
     _require_linux_root()
-    _load_config(args.config_file)
     result = subprocess.run(["nft", "delete", "table", "inet", TABLE],
                             text=True, capture_output=True)
     if result.returncode and "No such file" not in result.stderr:
@@ -324,17 +326,25 @@ def stop(args) -> int:
     if original not in ("0", "1"):
         raise DataPlaneError("Saved original IP forwarding state is invalid; leaving it unchanged.")
     _run(["sysctl", "-w", f"net.ipv4.ip_forward={original}"])
-    for path in (SYSCTL_CONFIG, DNS_CONFIG, CONFIG_PATH):
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-    _run(["systemctl", "restart", "dnsmasq"])
     try:
         STATE_PATH.unlink()
     except FileNotFoundError:
         pass
-    print("InfinityNet rules removed and original IP forwarding state restored.")
+    return 0
+
+
+def stop(args) -> int:
+    _require_linux_root()
+    _load_config(args.config_file)
+    _run(["systemctl", "disable", "--now", "infinitynet-dataplane.service"])
+    for path in (DNS_CONFIG, SERVICE_FILE, CONFIG_PATH):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    _run(["systemctl", "daemon-reload"])
+    _run(["systemctl", "restart", "dnsmasq"])
+    print("InfinityNet data plane removed. Existing firewall tables and the WAN default route were not changed.")
     return 0
 
 
@@ -354,8 +364,10 @@ def main(argv=None) -> int:
     apply_cmd.add_argument("--config-file", default=str(CONFIG_PATH))
     status_cmd = sub.add_parser("status", help="inspect active forwarding, DNS and firewall state")
     status_cmd.add_argument("--config-file", default=str(CONFIG_PATH))
-    stop_cmd = sub.add_parser("stop", help="remove InfinityNet rules and stop its DNS service")
+    stop_cmd = sub.add_parser("stop", help="disable the InfinityNet data plane and remove its managed config")
     stop_cmd.add_argument("--config-file", default=str(CONFIG_PATH))
+    cleanup_cmd = sub.add_parser("cleanup", help=argparse.SUPPRESS)
+    cleanup_cmd.add_argument("--config-file", default=str(CONFIG_PATH))
     args = parser.parse_args(argv)
     try:
         if args.action == "configure":
@@ -366,6 +378,8 @@ def main(argv=None) -> int:
             return status(args)
         if args.action == "stop":
             return stop(args)
+        if args.action == "cleanup":
+            return cleanup(args)
     except (OSError, ValueError, DataPlaneError) as exc:
         print("INFINITY NET data plane:", exc, file=sys.stderr)
         return 2
