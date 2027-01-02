@@ -31,20 +31,27 @@ Never mark a capability complete because a dashboard displays a setting. Complet
 - [ ] Run prototype on the Samsung phone in Termux
 - [ ] Review results and identify actual upstream connectivity
 
-## Stage 2: First local network
+## Stage 2: Android-managed traffic tunnel (unrooted phone)
+- [ ] Build a native Android client using the official WireGuard Android tunnel library (userspace backend; no root required)
+- [ ] Obtain user consent through Android VpnService and establish a tunnel only to an authenticated InfinityNet gateway
+- [ ] Verify DNS, TLS HTTPS, route selection, byte counters, reconnect behavior and safe shutdown on the Samsung Android 12 device
+- [ ] Confirm tunnel traffic exits through the gateway's declared, authorized upstream; label carrier-backed tests as carrier-dependent
+- [ ] Do not claim independent connectivity until the separate upstream-only gateway proof passes
+
+## Stage 3: First local network
 - [ ] Identify an authorized upstream internet source
 - [ ] Identify available router/access-point hardware
 - [ ] Configure a private LAN with secure Wi-Fi
 - [ ] Test multiple client devices
 
-## Stage 3: Managed gateway
+## Stage 4: Managed gateway
 - [ ] Select compatible gateway hardware
 - [ ] Build repeatable router configuration
 - [ ] Add firewall and network segmentation
 - [ ] Add monitoring and backup/restore
 - [ ] Add user authentication and bandwidth controls
 
-## Stage 4: Admin and customer services
+## Stage 5: Admin and customer services
 - [x] Build a secure admin dashboard prototype
 - [x] Add administrator and device authentication
 - [x] Add per-device bandwidth policy assignment (stored only; not enforced)
@@ -57,7 +64,7 @@ Never mark a capability complete because a dashboard displays a setting. Complet
 - [ ] Add usage reporting and support workflows
 - [ ] Security review and operational testing
 
-## Stage 5: Community network readiness
+## Stage 6: Community network readiness
 - [ ] Confirm Nigerian regulatory and licensing obligations
 - [ ] Obtain appropriate upstream and infrastructure agreements
 - [ ] Complete capacity, privacy, security and support planning
